@@ -107,6 +107,14 @@ from fusion_executor import SandboxedCodeExecutor, CodeSandboxProfile
 
 `CodeSandboxProfile` — per-execution limits: `timeout_sec` (30), `rss_limit_mb` (2048), `max_cpu_sec` (0), `network` ("deny"), `filesystem` ("deny_write"), `fail_if_unavailable` (False), `rollback_on_failure` (True).
 
+## Artifact bundle builder (v0.2.30, issue #80)
+
+```python
+from fusion_executor import ArtifactBundleBuilder, ArtifactBundleConfig, image_tag_from_manifest
+```
+
+`ArtifactBundleBuilder` — delivery-artifact production for the software-factory pipeline (consumer: cowork delivery node, surfaced by the fusion-site delivery card): `docker build` + optional `docker push` to a configured registry, then an **artifact manifest** (`artifact-manifest.json`) recording `image.tag` + `image.digest` (registry-verified via the distribution v2 API), sha256 fingerprints of the bundled `install_sh` / `readme` / `deployment_manifest`, an optional `openssl dgst -sha256` signature block (self-verified before shipping), and `manifest_sha256`. The image tag string is byte-identical between the manifest and any downstream render (plan ruling A2 — pass through verbatim). Negative path is machine-checkable: a run without a pushed image has **no `image` key at all** (not an empty string) — `image_tag_from_manifest()` returns `None`. Registry: explicit `registry` kwarg (e.g. `127.0.0.1:5000` or `ghcr.io/org`); `push=true` requires it. Library API only — HTTP surface owned by the consumer.
+
 ## CLI
 
 ```bash

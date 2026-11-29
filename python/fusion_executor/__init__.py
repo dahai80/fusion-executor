@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .agent_loop import AgentLoop, AgentStep
+from .artifact_bundle import ArtifactBundleBuilder, ArtifactBundleConfig, ArtifactError, image_tag_from_manifest
 from .code_executor import CodeExecutionError, CodeSandboxProfile, SandboxedCodeExecutor
 from .executor import FusionSandboxExecutor, Subscription
 from .laya_tool_selector import DEFAULT_TOOL_WHITELIST, LayaToolSelector
@@ -31,6 +32,9 @@ __all__ = [
     "DEFAULT_TOOL_WHITELIST",
     "AgentLoop",
     "AgentStep",
+    "ArtifactBundleBuilder",
+    "ArtifactBundleConfig",
+    "ArtifactError",
     "CodeExecutionError",
     "CodeSandboxProfile",
     "Diagnostics",
@@ -60,6 +64,7 @@ __all__ = [
     "TaskStatus",
     "TelemetrySample",
     "ToolDecision",
+    "image_tag_from_manifest",
 ]
 # C-OPS-06: __version__ reads the build.rs-injected value (via fe-pyo3 version_info), no more hardcoded drift
 # M-4: warn on import failure (Rule 12 fail-visible), never silently swallow ABI/link errors
