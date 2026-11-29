@@ -7,8 +7,8 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.29
-updated: 2026-11-27
+version: 0.2.30
+updated: 2026-11-29
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.30] — 2026-11
+
+### Added
+- Delivery-artifact builder for the software-factory pipeline (issue #80, consumer: cowork delivery node → fusion-site delivery card fusion-site#198): `ArtifactBundleBuilder` + `ArtifactBundleConfig` (`python/fusion_executor/artifact_bundle.py`, pure-Python orchestration layer — Executor stays stateless M-ARCH-1). `docker build` + optional `docker push` to a configured registry; artifact manifest (`artifact-manifest.json`, atomic write) records `image.tag` + `image.digest` registry-verified via the distribution v2 API (`docker inspect .RepoDigests` first, HTTP probe fallback; OCI index Accept support for docker 29 — observed `MANIFEST_UNKNOWN: accept header does not support OCI indexes` live, fixed). sha256 fingerprints of bundled `install_sh` (chmod +x) / `readme` / `deployment_manifest`; optional `openssl dgst -sha256` signature block self-verified with the derived pubkey before shipping (fail loud); `manifest_sha256`. Image tag byte-identical between artifact record and downstream render (plan ruling A2); negative path machine-checkable — no pushed image = no `image` key at all (`image_tag_from_manifest()` returns `None`). Registry `host:port` colon parsing handled (`rfind(':') > rfind('/')`); missing binary on PATH → visible `ArtifactError`. Library API only, no new port/daemon. +12 tests (11 unit w/ fake docker+curl + 1 live registry:2 E2E gated on docker daemon: build FROM scratch fixture → push → tag resolves 200 → negative bundle-only run).
 
 ## [0.2.29] — 2026-11
 
