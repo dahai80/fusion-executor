@@ -743,3 +743,41 @@ def test_gui_action_batch_over_uds(server: str):
     assert results[0]["ok"] is True
     assert results[1]["ok"] is False
     assert "unknown-key" in results[1]["error"]
+
+
+def test_gui_action_target_pid_field_accepted():
+    # Issue #87: target_pid is an additive optional field on click/type_text/key_press/scroll —
+    # the dict must pass serde deserialization (error is a runtime background-target failure or
+    # the untrusted-AX gate, never a serde "deserialization failed" / unknown-field error).
+    ex = FusionSandboxExecutor()
+    r = ex.gui_action(
+        {"kind": "click", "ax_label": None, "ax_position": None, "target_pid": 999_999_999}
+    )
+    assert isinstance(r.ok, bool)
+    msg = r.error or ""
+    assert "deserialization" not in msg.lower(), msg
+    assert "unknown" not in msg.lower(), msg
+    r = ex.gui_action({"kind": "key_press", "key": "Return", "target_pid": 999_999_999})
+    msg = r.error or ""
+    assert "deserialization" not in msg.lower(), msg
+
+
+def test_gui_action_target_pid_bad_type_degrades():
+    # Issue #87: wrong-typed target_pid fails serde and degrades to ok:false (no panic).
+    ex = FusionSandboxExecutor()
+    r = ex.gui_action({"kind": "click", "ax_label": None, "ax_position": None, "target_pid": "x"})
+    assert r.ok is False
+    assert r.error  # some degradation message, serde or gate
+
+
+def test_gui_action_target_pid_rejects_dead_pid_when_trusted():
+    # Issue #87: pid-target C-13 — dead pid's bundle is unresolvable → fail-closed rejection
+    # (background-target-unresolved) when AX is trusted; untrusted hosts gate earlier.
+    ex = FusionSandboxExecutor(disable_bundle_allowlist=False)
+    r = ex.gui_action(
+        {"kind": "key_press", "key": "Return", "target_pid": 999_999_999}
+    )
+    if r.error and "accessibility-permission-required" in r.error:
+        pytest.skip("AX not trusted on this host")
+    assert r.ok is False
+    assert "background-target" in (r.error or ""), r.error
