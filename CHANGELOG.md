@@ -21,6 +21,11 @@ All notable changes to fusion-executor are documented here. Format follows [Keep
 
 ## [Unreleased]
 
+## [0.2.32] — 2026-12
+
+### Fixed
+- fe-gui focused-app resolution on macOS 26.x (issue #84, blocks fusion-osagent live GUI AX acceptance — tracked from osagent PR #22): the systemwide `AXUIElementCopyAttributeValue(kAXFocusedApplicationAttribute)` read returns `kAXErrorCannotComplete` (-25204) persistently on fully trusted AX sessions (reproduced on 26.6.2, survives reboot; only that attribute is broken — systemwide `AXRole`, app-scoped reads, `NSWorkspace` all work), so every input-synthesis C-13 check and `inspect_tree` failed with `failed to get focused app` / empty-bundle `bundle-not-allowed`. Fix per the issue's suggested approach — treat the error as "fall back", not "reject": `focused_app()` keeps the primary systemwide read, and on error resolves the frontmost app via `NSWorkspace.sharedWorkspace().frontmostApplication` (bundle id + pid) + `AXUIElementCreateApplication(pid)`; `focused_app_bundle()` also falls back to the NSWorkspace bundle id when the app-scoped `AXBundleIdentifier` read fails. Both paths failing still returns Err — C-13 stays fail-closed. New deps `objc2` + `objc2-app-kit` (workspace deps, previously unused; NSWorkspace/NSRunningApplication features — safe generated bindings, 0 new unsafe). Live-verified on macOS 26.6.2: `-25204` reproduced, then `inspect_tree` ok=true with tree, `scroll` passes C-13, `key_press` reaches key validation past C-13. Also fixed a latent trusted-host flake in `gui_action_batch_sequential_collects` (untargeted Click errors the whole batch on trusted machines — assert Err on the trusted path). +2 Rust tests (frontmost_via_workspace needs no TCC; focused_app_bundle primary-or-fallback chain). 534 Rust + 358 Python green.
+
 ## [0.2.31] — 2026-12
 
 ### Added
