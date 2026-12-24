@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.33
+version: 0.2.34
 updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.34] — 2026-12
+
+### Added
+- Background write mode for the GUI capability matrix (issue #87, unblocks fusion-osagent background mode / blocker E3): write-class `GuiAction`s `click`, `type_text` and `key_press` accept an optional `target_pid` and deliver the operation directly to that process — AXPress for click, AX `set_value` for type_text (M-SEC-04 secure-field gate kept), `CGEventPostToPid` for key_press — without moving the host pointer, changing the foreground app, or stealing keyboard focus. The C-13 bundle allowlist applies to the TARGET app's bundle (resolved via `AXUIElement::application(pid)` + `AXBundleIdentifier`); an unresolvable target pid is rejected fail-closed (`background-target-unresolved`). Omitting `target_pid` keeps the unchanged foreground path. `capabilities()` protocol `schema_version` 1 → 2: the three verified actions flip to `background_write=true` + `requires_focus=false`; all others keep the evidence-first false. **Scroll was attempted and refuted live** — pid-targeted wheel events never scrolled a non-frontmost app's overflow doc (TextEdit, dy=15/30/-30, visible range unchanged), so scroll keeps `background_write=false` and gains no `target_pid` field. Live evidence on macOS 26.6.2 with Finder frontmost throughout: AXPress closed the background TextEdit window (documents 1→0, autosave wrote the file), `set_value` replaced its text (readback `MARKER87`), a posted `Delete` chord edited it (`MARKER87` → `MARKER8`); frontmost app unchanged at every step. core-graphics gains the `elcapitan` feature (safe `post_to_pid` wrapper, 0 new unsafe). +4 Rust +4 Python tests. 537 Rust + 366 Python green.
 
 ## [0.2.33] — 2026-12
 
