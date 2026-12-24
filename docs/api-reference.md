@@ -68,6 +68,22 @@ Exit-code contract: `0` success; `-124` timeout; `-1` blocked by Security Guard 
 
 20 `GuiAction` variants over AXUIElement + CoreGraphics + CGEvent synthesis, coordinate-mapping `scale_factor`, display-capability query, batch actions and batch mouse-move path, screenshot with sensitive-region masking. TCC grants required: Accessibility (AX actions) and Screen Recording (screenshots) are probed separately (audit C-11/C-12/C-13).
 
+### Capability matrix (v0.2.31, issue #82)
+
+`FusionSandboxExecutor.capabilities()` (read-only; UDS method `executor.capabilities`) returns the schema-versioned per-action capability matrix:
+
+```json
+{
+  "schema_version": 1,
+  "actions": {
+    "screenshot": {"background_read": true,  "background_write": false, "requires_focus": false, "guest_ax": false, "idempotency_support": false},
+    "click":      {"background_read": false, "background_write": false, "requires_focus": true,  "guest_ax": false, "idempotency_support": false}
+  }
+}
+```
+
+Keys are snake_case `GuiAction` kind names (20 entries). Honesty-first contract: `background_write` and `idempotency_support` are `false` for every action until real-app evidence exists (non-frontmost window receives the operation without host pointer move / foreground change / keyboard focus steal; duplicate-request semantics across transport loss defined). Consumers (fusion-osagent) must deny background writes based on this matrix, not assumptions. A `schema_version` bump accompanies any capability flip.
+
 ## IPC service
 
 ```python

@@ -8,7 +8,7 @@ title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
 version: 0.2.30
-updated: 2026-11-29
+updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,14 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.31] — 2026-12
+
+### Added
+- Read-only GUI capability matrix query (issue #82, consumer: fusion-osagent computer-use runtime Task 8 — capability-honest host background execution): `executor.capabilities` UDS method + `FusionSandboxExecutor.capabilities()` returning `{schema_version: 1, actions: {name: ActionCapability}}` with explicit per-operation metadata (`background_read` / `background_write` / `requires_focus` / `guest_ax` / `idempotency_support`) instead of one optimistic global flag. fe-gui source of truth: `ActionCapability` struct + `GuiAction::capability()` as an exhaustive `match self` (adding a variant without classifying it is a compile error) + `gui_capability_matrix()` over all 20 variants + `GUI_CAPABILITY_SCHEMA_VERSION = 1`; fe-core `Executor::gui_capabilities()`; fe-ipc dispatch arm; fe-pyo3 `PyExecutor::capabilities()`. Honesty-first per the issue's bars: `background_write=false` and `idempotency_support=false` for every action until real-app evidence exists that a named non-frontmost window receives the operation without moving the host pointer / changing the foreground app / stealing keyboard focus, and until duplicate-request semantics across transport loss are defined; read ops (`screenshot`/`inspect_tree`/`display_info`/`wait`) report `background_read=true` + `requires_focus=false`; all 16 input/foreground ops report `requires_focus=true` (CGEvent HID posting / foreground-changing); `guest_ax=false` everywhere (AX/TCC is process-level). Connection-level UDS auth (M-SEC-01) already covers the read-only query. +3 Rust tests (20/20 matrix coverage with serde kind-tag parity, honesty classification, serde round-trip) + 7 Python tests (`hasattr` repro from the issue, shape, honesty bars, `_STRICT` model, UDS roundtrip through a real `serve()` socket).
+
+### Fixed
+- fe-security test-env alignment (test-only): `guard()` helper now trusts the directory `node` actually resolves to on PATH — dev machines with IDE-bundled interpreters early on PATH (observed: DevEco-Studio ships `node` at `/Applications/DevEco-Studio.app/Contents/tools/node/bin`) fail resolved-path validation, breaking 4 node-related tests (`allows_node_e_inline`, `d3_1_inline_interpreter_*`, `d311_blocks_inline_exec_payload_variants`). Tests exercise `validate()` logic only, never execute the binary; no-op on CI where `node` resolves inside baseline-trusted dirs.
 
 ## [0.2.30] — 2026-11
 
