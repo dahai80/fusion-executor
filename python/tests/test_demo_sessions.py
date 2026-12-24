@@ -234,7 +234,9 @@ class TestLiveIosSessions:
             url = opened["stream_url"]
             again = m.open_stream(sid)
             assert again["stream_url"] == url
-            with urllib.request.urlopen(url, timeout=10) as resp:
+            # Cold-booted simulator: the first simctl screenshot can take tens of
+            # seconds (SpringBoard still launching) — use a generous read timeout.
+            with urllib.request.urlopen(url, timeout=90) as resp:
                 ctype = resp.headers.get("Content-Type", "")
                 assert "multipart/x-mixed-replace" in ctype
                 chunk = resp.read(4096)

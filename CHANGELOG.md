@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.34
+version: 0.2.35
 updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.35] — 2026-12
+
+### Fixed
+- Background target bundle resolution fallback (issue #89, follow-up to #87 / #84, unblocks fusion-osagent E3 catch-up): `background_target_bundle()` fell back to `NSRunningApplication.runningApplicationWithProcessIdentifier(pid).bundleIdentifier` (non-AX, LaunchServices) when the app-scoped `AXBundleIdentifier` read fails — the same isolation table #84 saw on the focused path (observed `kAXErrorAttributeUnsupported` on macOS 26.5 for valid pids), which had made every pid-targeted background write reject fail-closed (`background-target-unresolved`) with the allowlist enabled. Both paths failing still Err — C-13 stays fail-closed (dead pid rejects, error names both failed paths). Live-verified macOS 26.6.2 (Finder frontmost): pid-targeted `type_text` on non-frontmost TextEdit → `ok=true` with allowlist on, read-back `FE89MARKER`, frontmost unchanged. +2 Rust tests. 539 Rust + 366 Python green. Capability matrix unchanged (schema 2).
 
 ## [0.2.34] — 2026-12
 

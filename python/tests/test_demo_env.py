@@ -51,9 +51,14 @@ def test_up_boots_app_and_reports_status(runner, tmp_path):
         assert st["running"] is True
         assert st["name"] == "repo-a"
         assert st["llm_probe_ok"] is False
-        time.sleep(1.5)
-        st2 = runner.status()
-        assert st2["running"] is True
+        st2 = None
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            st2 = runner.status()
+            if st2 and "DEMO-APP-UP" in st2["output_tail"]:
+                break
+            time.sleep(0.25)
+        assert st2 is not None and st2["running"] is True
         assert "DEMO-APP-UP" in st2["output_tail"]
         assert "LLM=http://127.0.0.1:1" in st2["output_tail"]
     finally:
