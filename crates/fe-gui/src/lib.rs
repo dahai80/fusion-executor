@@ -3569,8 +3569,7 @@ mod tests {
     fn issue89_dead_pid_fallback_fails_closed() {
         assert!(GuiController::background_target_bundle_via_running_app(999_999_999).is_none());
         let err = GuiController::background_target_bundle(999_999_999)
-            .err()
-            .expect("dead pid must still Err");
+            .expect_err("dead pid must still Err");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("AXBundleIdentifier read failed"),
