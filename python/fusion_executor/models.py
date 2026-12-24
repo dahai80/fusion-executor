@@ -174,6 +174,24 @@ class GuiResult(BaseModel):
     error: str | None = None
 
 
+class ActionCapability(BaseModel):
+    # Issue #82: per-action GUI capability metadata — honesty-first, consumers (fusion-osagent)
+    # must deny background writes until this query reports evidence-backed true values.
+    model_config = _STRICT
+    background_read: bool = False
+    background_write: bool = False
+    requires_focus: bool = True
+    guest_ax: bool = False
+    idempotency_support: bool = False
+
+
+class GuiCapabilities(BaseModel):
+    # Issue #82: schema-versioned capability matrix — actions keyed by snake_case GuiAction kind.
+    model_config = _STRICT
+    schema_version: int = 1
+    actions: dict[str, ActionCapability] = Field(default_factory=dict)
+
+
 class EditResult(BaseModel):
     model_config = _STRICT
     ok: bool = False

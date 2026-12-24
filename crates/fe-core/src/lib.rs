@@ -886,6 +886,16 @@ impl Executor {
         self.gui.gui_action_batch(actions)
     }
 
+    /// Issue #82: capability-honest GUI metadata — read-only, no execution, no TCC dependency.
+    /// Returns (schema_version, per-action matrix keyed by snake_case action name).
+    #[cfg(feature = "gui")]
+    pub fn gui_capabilities(&self) -> (u32, Vec<(&'static str, fe_gui::ActionCapability)>) {
+        (
+            fe_gui::GUI_CAPABILITY_SCHEMA_VERSION,
+            fe_gui::gui_capability_matrix(),
+        )
+    }
+
     /// Native file tool — file_edit (PRD FileEdit localization, #6 replace_all)
     pub fn file_edit(
         &self,

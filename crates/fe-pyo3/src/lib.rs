@@ -1058,6 +1058,31 @@ impl PyExecutor {
         Ok(results.into_iter().map(PyGuiResult::from).collect())
     }
 
+    /// capabilities() -> dict {schema_version, actions: {name: {background_read, background_write,
+    /// requires_focus, guest_ax, idempotency_support}}} — read-only GUI capability matrix (issue #82).
+    /// Honesty-first: background_write is false for every action until real-app evidence exists.
+    fn capabilities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (schema_version, matrix) = py.detach(|| self.inner.gui_capabilities());
+        let actions: serde_json::Map<String, serde_json::Value> = matrix
+            .into_iter()
+            .map(|(name, cap)| {
+                (
+                    name.to_string(),
+                    serde_json::to_value(cap).unwrap_or(serde_json::Value::Null),
+                )
+            })
+            .collect();
+        let payload = serde_json::json!({ "schema_version": schema_version, "actions": actions });
+        py.import("json")?.call_method1(
+            "loads",
+            (serde_json::to_string(&payload).map_err(|e| {
+                pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "capability serialize failed: {e}"
+                ))
+            })?,),
+        )
+    }
+
     /// execute_streaming(command, task_id=None, cwd=None, timeout_sec=30.0, env_vars=None,
     ///                    enable_rollback_snapshot=True, auto_rollback_policy=None)
     /// -> NativeStreamIterator — yields chunk frames {type:"chunk",data} until the done frame {type:"done",result:{...}}

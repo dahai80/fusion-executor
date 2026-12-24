@@ -6,6 +6,7 @@ from .code_executor import CodeExecutionError, CodeSandboxProfile, SandboxedCode
 from .executor import FusionSandboxExecutor, Subscription
 from .laya_tool_selector import DEFAULT_TOOL_WHITELIST, LayaToolSelector
 from .models import (
+    ActionCapability,
     Diagnostics,
     EditResult,
     ExecutionRequest,
@@ -15,6 +16,7 @@ from .models import (
     GrepMatch,
     GrepOptions,
     GrepOutput,
+    GuiCapabilities,
     GuiResult,
     MultiEditItem,
     RollbackPolicy,
@@ -30,6 +32,7 @@ from .task_service import RetryPolicy, TaskManager, TaskState, TaskStatus
 
 __all__ = [
     "DEFAULT_TOOL_WHITELIST",
+    "ActionCapability",
     "AgentLoop",
     "AgentStep",
     "ArtifactBundleBuilder",
@@ -47,6 +50,7 @@ __all__ = [
     "GrepMatch",
     "GrepOptions",
     "GrepOutput",
+    "GuiCapabilities",
     "GuiResult",
     "LayaToolSelector",
     "MultiEditItem",

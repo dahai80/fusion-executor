@@ -1336,6 +1336,24 @@ fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
     None
 }
 
+// Test-env alignment helper (fe-security tests only): mirrors resolve_binary_path's PATH scan so
+// guard() can trust the directory an interpreter actually resolves to on this machine. Duplicate of
+// the scan logic on purpose — resolve_binary_path is production code and must stay test-agnostic.
+#[cfg(test)]
+fn resolve_on_path(binary: &str) -> Option<PathBuf> {
+    let path_env = env::var("PATH").ok()?;
+    for dir in path_env.split(':') {
+        if dir.is_empty() {
+            continue;
+        }
+        let candidate = Path::new(dir).join(binary);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 // guard rules cache path: ~/.fusion-executor/guard-rules.json (HOME-private 0o700 dir, 0o600 file).
 // No dirs crate — std::env::var("HOME"). Creates the dir if missing (0o700); on resolve failure
 // returns a temp fallback (does not crash).
@@ -1413,6 +1431,19 @@ mod tests {
         if let Ok(home) = std::env::var("HOME") {
             let cargo_bin = std::path::Path::new(&home).join(".cargo").join("bin");
             if let Some(s) = cargo_bin.to_str() {
+                trusted.push(s.to_string());
+            }
+        }
+        // Env alignment: dev machines may carry IDE-bundled interpreters early on PATH (observed:
+        // DevEco-Studio ships node at /Applications/DevEco-Studio.app/Contents/tools/node/bin),
+        // which fails resolved-path validation and breaks node-related allow cases. These tests
+        // exercise validate() logic only — nothing executes — so aligning trust with the actual
+        // PATH resolution target keeps them deterministic. No-op when node resolves inside the
+        // baseline-trusted dirs (CI) — same trust class as the venv bin dir above (test env, not
+        // a security claim about the host).
+        if let Some(dir) = resolve_on_path("node").and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            if let Some(s) = dir.to_str() {
                 trusted.push(s.to_string());
             }
         }
