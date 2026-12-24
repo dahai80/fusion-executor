@@ -22,11 +22,13 @@ CONTRACT_KEYS = {
 }
 
 READ_OPS = ["screenshot", "inspect_tree", "display_info", "wait"]
+# Issue #87: pid-target background write modes — click (AXPress), type_text (AX set_value),
+# key_press (CGEventPostToPid) verified to reach a named non-frontmost app. Scroll was
+# attempted and REFUTED (pid-targeted wheel events never scrolled the non-frontmost app),
+# so it stays an input op.
+BG_WRITE_OPS = ["click", "type_text", "key_press"]
 INPUT_OPS = [
     "focus_app",
-    "click",
-    "type_text",
-    "key_press",
     "hold_key",
     "scroll",
     "drag",
@@ -50,7 +52,7 @@ def test_capabilities_repro_hasattr():
 def test_capabilities_shape_and_schema_version():
     caps = FusionSandboxExecutor().capabilities()
     assert isinstance(caps, GuiCapabilities)
-    assert caps.schema_version == 1
+    assert caps.schema_version == 2
     assert len(caps.actions) == 20
     for name, cap in caps.actions.items():
         assert name.islower() and " " not in name, name
@@ -69,9 +71,22 @@ def test_capabilities_honesty_read_ops():
         assert cap.idempotency_support is False, name
 
 
+def test_capabilities_honesty_bg_write_ops():
+    # Issue #87: the 3 pid-target write ops claim background_write + no focus requirement
+    # (verified against a non-frontmost app on macOS 26.6.2).
+    caps = FusionSandboxExecutor().capabilities()
+    for name in BG_WRITE_OPS:
+        cap = caps.actions[name]
+        assert cap.background_read is False, name
+        assert cap.background_write is True, name
+        assert cap.requires_focus is False, name
+        assert cap.guest_ax is False, name
+        assert cap.idempotency_support is False, name
+
+
 def test_capabilities_honesty_input_ops():
     # Honesty bar: no background-write claim without real-app evidence (issue #82).
-    # Input ops post CGEvent HID / change foreground, so requires_focus must be true.
+    # Remaining input ops post CGEvent HID / change foreground, so requires_focus is true.
     caps = FusionSandboxExecutor().capabilities()
     for name in INPUT_OPS:
         cap = caps.actions[name]
@@ -154,9 +169,10 @@ def test_capabilities_over_uds(server: str):
     assert resp["id"] == 7
     assert "error" not in resp, resp.get("error")
     r = resp["result"]
-    assert r["schema_version"] == 1
+    assert r["schema_version"] == 2
     assert len(r["actions"]) == 20
     assert set(r["actions"]["screenshot"].keys()) == CONTRACT_KEYS
-    assert r["actions"]["click"]["background_write"] is False
-    assert r["actions"]["click"]["requires_focus"] is True
+    # Issue #87: click carries the verified pid-target background mode.
+    assert r["actions"]["click"]["background_write"] is True
+    assert r["actions"]["click"]["requires_focus"] is False
     assert r["actions"]["screenshot"]["background_read"] is True

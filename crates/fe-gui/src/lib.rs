@@ -57,14 +57,26 @@ pub enum GuiAction {
     Click {
         ax_label: Option<String>,
         ax_position: Option<(f64, f64)>,
+        // Issue #87: background target — when set, the click is performed via AXPress on the
+        // named pid's AX element (no host pointer move, no focus change, no HID posting).
+        // When None, the foreground path is unchanged (focused-app AXPress).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_pid: Option<i32>,
     },
     TypeText {
         text: String,
+        // Issue #87: background target — set_value on the named pid's text field (no focus).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_pid: Option<i32>,
     },
     KeyPress {
         key: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         modifiers: Vec<String>,
+        // Issue #87: background target — the chord is posted with CGEventPostToPid (delivered
+        // to the named process without changing the foreground app).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_pid: Option<i32>,
     },
     HoldKey {
         key: String,
@@ -138,11 +150,13 @@ pub enum GuiAction {
 
 // Issue #82: capability-honest GUI metadata — per-operation invasiveness contract for
 // capability-aware consumers (fusion-osagent Task 8). Design-level constants, not runtime
-// availability: every host-input action is synthesized with CGEvent HID posting, which moves
-// the host pointer or targets the focused app — so NOTHING is presented as non-invasive
-// background automation until real-app evidence proves otherwise (background_write stays
-// false; flipping it requires evidence a named non-frontmost window received the operation
-// without moving the pointer, changing the foreground app, or stealing keyboard focus).
+// availability. Initially every host-input action was presented as invasive (background_write
+// stays false) until real-app evidence proved otherwise. Issue #87 delivered that evidence for
+// the pid-target modes of click/type_text/key_press (AXPress / AX set_value / CGEventPostToPid
+// reach a named non-frontmost window without pointer move / foreground change / focus steal) —
+// those actions now report background_write=true (CAP_BG_WRITE); everything else (including
+// scroll, whose pid-targeted wheel events did NOT reach a non-frontmost app) keeps the
+// evidence-first false.
 // guest_ax=false: AX trust is a process-level TCC grant of THIS binary, never a guest session.
 // idempotency_support=false: duplicate request-ID behavior across transport loss is not
 // defined/served — best-effort client keys do not count (issue's explicit bar).
@@ -167,6 +181,23 @@ const CAP_INPUT: ActionCapability = ActionCapability {
     background_read: false,
     background_write: false,
     requires_focus: true,
+    guest_ax: false,
+    idempotency_support: false,
+};
+
+// Issue #87: write-class actions with a verified `target_pid` background mode. Background
+// path: AXPress (click) / AX set_value (type_text) / CGEventPostToPid (key_press) deliver
+// the operation to the named process without moving the host pointer, changing the
+// foreground app, or stealing keyboard focus — live-verified on macOS 26.6.2 (non-frontmost
+// TextEdit: AXPress closed its window, set_value replaced its text, a posted Delete chord
+// edited the text, with Finder frontmost the whole time). requires_focus=false: the action
+// supports operating without focus (via target_pid); the default (no target_pid) path still
+// targets the focused app. Scroll was tried and did NOT pass this bar — see the capability()
+// match comment.
+const CAP_BG_WRITE: ActionCapability = ActionCapability {
+    background_read: false,
+    background_write: true,
+    requires_focus: false,
     guest_ax: false,
     idempotency_support: false,
 };
@@ -208,14 +239,22 @@ impl GuiAction {
             | GuiAction::DisplayInfo {} => CAP_READ,
             // Wait sleeps in-place: touches nothing, safe to run against a busy host
             GuiAction::Wait { .. } => CAP_READ,
+            // Issue #87: write-class actions with a verified background target_pid mode —
+            // click (AXPress on the pid's element), type_text (AX set_value), key_press
+            // (CGEventPostToPid). Foreground default path unchanged; background path
+            // live-verified against a non-frontmost app (see CAP_BG_WRITE note). Scroll was
+            // attempted and FAILED the evidence bar — CGEventPostToPid scroll events do not
+            // reach a non-frontmost app's scroll view (TextEdit: visible range unchanged
+            // across dy=15/30/-30 with an overflowing doc), so scroll keeps the honest false.
+            GuiAction::Click { .. } | GuiAction::TypeText { .. } | GuiAction::KeyPress { .. } => {
+                CAP_BG_WRITE
+            }
             // everything else posts CGEvent HID input or changes window/foreground state:
-            // FocusApp activates another app; Click/Hover/Scroll/Drag/*Click/MovePath move the
-            // host pointer; TypeText/KeyPress/HoldKey inject keystrokes into the focused app;
+            // FocusApp activates another app; Hover/Drag/*Click/MovePath move the host
+            // pointer; Scroll/HoldKey inject wheel/keystroke input that only reaches the
+            // focused app (scroll pid-targeting live-refuted, held-key unverified);
             // Window* actions mutate window state of the (by necessity) frontmost app.
             GuiAction::FocusApp { .. }
-            | GuiAction::Click { .. }
-            | GuiAction::TypeText { .. }
-            | GuiAction::KeyPress { .. }
             | GuiAction::HoldKey { .. }
             | GuiAction::Scroll { .. }
             | GuiAction::Drag { .. }
@@ -234,7 +273,9 @@ impl GuiAction {
 
 /// Issue #82: full per-action matrix keyed by snake_case action name + protocol schema
 /// version. Authenticated read-only surface (no execution, no TCC dependency).
-pub const GUI_CAPABILITY_SCHEMA_VERSION: u32 = 1;
+/// v2 (issue #87): click/type_text/key_press flipped to background_write=true +
+/// requires_focus=false (verified pid-target background mode); all others unchanged from v1.
+pub const GUI_CAPABILITY_SCHEMA_VERSION: u32 = 2;
 
 pub fn gui_capability_matrix() -> Vec<(&'static str, ActionCapability)> {
     let all: [GuiAction; 20] = [
@@ -244,13 +285,16 @@ pub fn gui_capability_matrix() -> Vec<(&'static str, ActionCapability)> {
         GuiAction::Click {
             ax_label: None,
             ax_position: None,
+            target_pid: None,
         },
         GuiAction::TypeText {
             text: String::new(),
+            target_pid: None,
         },
         GuiAction::KeyPress {
             key: String::new(),
             modifiers: Vec::new(),
+            target_pid: None,
         },
         GuiAction::HoldKey {
             key: String::new(),
@@ -548,9 +592,20 @@ impl GuiController {
             GuiAction::Click {
                 ax_label,
                 ax_position,
-            } => self.click(ax_label.as_deref(), ax_position),
-            GuiAction::TypeText { text } => self.type_text(&text),
-            GuiAction::KeyPress { key, modifiers } => self.key_press(&key, &modifiers),
+                target_pid,
+            } => match target_pid {
+                Some(pid) => self.click_background(pid, ax_label.as_deref(), ax_position),
+                None => self.click(ax_label.as_deref(), ax_position),
+            },
+            GuiAction::TypeText { text, target_pid } => match target_pid {
+                Some(pid) => self.type_text_background(pid, &text),
+                None => self.type_text(&text),
+            },
+            GuiAction::KeyPress {
+                key,
+                modifiers,
+                target_pid,
+            } => self.key_press(&key, &modifiers, target_pid),
             GuiAction::HoldKey { key, duration_ms } => self.hold_key(&key, duration_ms),
             // IMPL-9: Screenshot early-returns before the ax_trusted gate (Screen Recording TCC
             // is independent). Reaching here means the early-return was broken by a refactor —
@@ -708,6 +763,12 @@ impl GuiController {
             .or_else(|_| app.main_window())
             .map_err(|e| anyhow!("failed to get focused window: {e}"))?;
         let target = Self::find_click_target(&win, ax_label, ax_position)?;
+        Self::ax_press_result(&target)
+    }
+
+    /// Shared AXPress tail for click paths (foreground + background, issue #87): perform
+    /// kAXPressAction when the target exposes it, else degrade with click-target-no-press-action.
+    fn ax_press_result(target: &AXUIElement) -> Result<GuiResult> {
         let actions = target
             .action_names()
             .unwrap_or_else(|_| CFArray::from_CFTypes(&[]));
@@ -733,6 +794,81 @@ impl GuiController {
             ok: true,
             ..Default::default()
         })
+    }
+
+    /// Issue #87: background click — AXPress on the named pid's AX element. No HID posting,
+    /// no host pointer move, no foreground change: the AX action is delivered directly to
+    /// the target app element regardless of focus. C-13 gate applies to the TARGET app's
+    /// bundle (same allowlist, different resolution path).
+    fn click_background(
+        &self,
+        pid: i32,
+        ax_label: Option<&str>,
+        ax_position: Option<(f64, f64)>,
+    ) -> Result<GuiResult> {
+        info!(pid, ax_label, ax_position = ?ax_position, "Click background");
+        if let Some(r) = self.background_target_not_allowed(pid) {
+            return Ok(r);
+        }
+        let app = AXUIElement::application(pid);
+        // A background app typically has no focused window — main_window first, focused_window
+        // as fallback (belt-and-braces ordering differs from the foreground path on purpose).
+        let win = app
+            .main_window()
+            .or_else(|_| app.focused_window())
+            .map_err(|e| anyhow!("background pid {pid}: failed to get window: {e}"))?;
+        let target = Self::find_click_target(&win, ax_label, ax_position)?;
+        Self::ax_press_result(&target)
+    }
+
+    /// Issue #87: resolve a background target app's bundle id by pid (C-13 for the
+    /// pid-target modes). Same raw "AXBundleIdentifier" attribute read as
+    /// focused_app_bundle — but on the explicit AXUIElement::application(pid) element,
+    /// so it never depends on what is frontmost.
+    fn background_target_bundle(pid: i32) -> Result<String> {
+        let app = AXUIElement::application(pid);
+        let attr = AXAttribute::<CFType>::new(&CFString::from_static_string("AXBundleIdentifier"));
+        let cf = app.attribute(&attr).map_err(|e| {
+            anyhow!("background target pid {pid} AXBundleIdentifier read failed: {e}")
+        })?;
+        let s = cf
+            .downcast::<CFString>()
+            .ok_or_else(|| anyhow!("background target AXBundleIdentifier is not a CFString"))?;
+        Ok(s.to_string())
+    }
+
+    /// C-13 for the pid-target background modes (issue #87): resolve the target pid's bundle
+    /// and apply the same bundle allowlist as the focused path. Allowlist=None → allow.
+    /// Unresolvable bundle (dead pid, AX error) → reject (fail-closed, same trust direction
+    /// as check_focused_allowed's unwrap_or_default).
+    fn background_target_not_allowed(&self, pid: i32) -> Option<GuiResult> {
+        match &self.config.allowed_bundle_ids {
+            None => {
+                debug!(pid, "C-13 background target: no allowlist, allowed (audit)");
+                None
+            }
+            Some(_) => match Self::background_target_bundle(pid) {
+                Ok(bundle) => match self.check_bundle_allowed(&bundle) {
+                    Ok(()) => None,
+                    Err(e) => {
+                        warn!(pid, error = %e, "C-13: background target app not in allowlist — pid-target operation rejected");
+                        Some(GuiResult {
+                            ok: false,
+                            error: Some(format!("background-target-not-allowed: {e}")),
+                            ..Default::default()
+                        })
+                    }
+                },
+                Err(e) => {
+                    warn!(pid, error = %e, "C-13: background target bundle unresolved — pid-target operation rejected (fail-closed)");
+                    Some(GuiResult {
+                        ok: false,
+                        error: Some(format!("background-target-unresolved: {e}")),
+                        ..Default::default()
+                    })
+                }
+            },
+        }
     }
 
     /// Find a click target in the window subtree — exact label match first, otherwise nearest by position
@@ -800,7 +936,29 @@ impl GuiController {
             .focused_window()
             .or_else(|_| app.main_window())
             .map_err(|e| anyhow!("failed to get focused window: {e}"))?;
-        let target = Self::find_text_field(&win)?;
+        self.type_into_window(&win, text)
+    }
+
+    /// Issue #87: background type_text — AX set_value on the named pid's text field.
+    /// No focus, no HID keystrokes: attribute writes target the app element directly.
+    /// Same M-SEC-04 password-field protection as the foreground path.
+    fn type_text_background(&self, pid: i32, text: &str) -> Result<GuiResult> {
+        info!(pid, text_len = text.len(), "TypeText background");
+        if let Some(r) = self.background_target_not_allowed(pid) {
+            return Ok(r);
+        }
+        let app = AXUIElement::application(pid);
+        let win = app
+            .main_window()
+            .or_else(|_| app.focused_window())
+            .map_err(|e| anyhow!("background pid {pid}: failed to get window: {e}"))?;
+        self.type_into_window(&win, text)
+    }
+
+    /// Shared type tail for type_text paths (foreground + background, issue #87):
+    /// M-SEC-04 secure-field gate → AX set_value → optional AXConfirm.
+    fn type_into_window(&self, win: &AXUIElement, text: &str) -> Result<GuiResult> {
+        let target = Self::find_text_field(win)?;
         // M-SEC-04: password field protection — AXSecureTextField is the AXTextField role with
         // the AXSecureTextField subrole. Reject type_text into password fields unless
         // allow_type_into_secure is explicitly set (prevents credential-stealing injection).
@@ -856,7 +1014,8 @@ impl GuiController {
         })
     }
 
-    /// KeyPress — CGEvent synthesizes keydown + keyup, posted to the HID tap.
+    /// KeyPress — CGEvent synthesizes keydown + keyup, posted to the HID tap (foreground)
+    /// or via CGEventPostToPid when target_pid is set (background, issue #87).
     /// Key name → virtual keycode (layout-independent); unknown names return ok:false + the
     /// known list, no panic.
     /// modifiers: chord modifiers (Cmd/Shift/Option/Control), synthesis order:
@@ -865,8 +1024,13 @@ impl GuiController {
     /// core-graphics 0.24 safe wrapper: CGEventSource::new / CGEvent::new_keyboard_event / post /
     /// set_flags are unsafe FFI internally but already wrapped in a safe API; this function needs
     /// no handwritten unsafe block.
-    fn key_press(&self, key: &str, modifiers: &[String]) -> Result<GuiResult> {
-        info!(key, mods = ?modifiers, "KeyPress");
+    fn key_press(
+        &self,
+        key: &str,
+        modifiers: &[String],
+        target_pid: Option<i32>,
+    ) -> Result<GuiResult> {
+        info!(key, mods = ?modifiers, target_pid, "KeyPress");
         // RUN-12: trusted-independent input validation first — unknown key/modifier degradation
         // is independent of the focused app, placed before the focused_not_allowed gate
         // (keycode/modifier resolution never touches AX focus reads).
@@ -924,9 +1088,14 @@ impl GuiController {
                 }
             }
         }
-        // RUN-12: input validation passed (trusted-independent), now check the focused app
-        // allowlist — synthesis events rejected for non-allowlisted apps
-        if let Some(r) = self.focused_not_allowed() {
+        // RUN-12: input validation passed (trusted-independent), now the C-13 gate —
+        // issue #87: with a background target the allowlist applies to the TARGET pid's
+        // bundle (no focused-app read); without one, the focused app as before.
+        if let Some(pid) = target_pid {
+            if let Some(r) = self.background_target_not_allowed(pid) {
+                return Ok(r);
+            }
+        } else if let Some(r) = self.focused_not_allowed() {
             return Ok(r);
         }
         let source =
@@ -938,33 +1107,44 @@ impl GuiController {
         for (f, _mk) in &mods {
             combined |= *f;
         }
+        // Issue #87: post routing — HID tap (foreground, reaches the focused app) vs
+        // CGEventPostToPid (background, delivered to the named process without changing
+        // the foreground app). Same chord sequence either way.
+        let post = |e: &core_graphics::event::CGEvent, pid: Option<i32>| {
+            if let Some(p) = pid {
+                e.post_to_pid(p as _);
+            } else {
+                e.post(CGEventTapLocation::HID);
+            }
+        };
         // 1. keydown each modifier (events carry the accumulated flags)
         for (f, mk) in &mods {
             let e = CGEvent::new_keyboard_event(source.clone(), *mk, true)
                 .map_err(|_| anyhow!("CGEvent modifier keydown creation failed"))?;
             e.set_flags(*f);
-            e.post(CGEventTapLocation::HID);
+            post(&e, target_pid);
         }
         // 2. keydown key (with all modifier flags)
         let down = CGEvent::new_keyboard_event(source.clone(), code, true)
             .map_err(|_| anyhow!("CGEvent keydown creation failed"))?;
         down.set_flags(combined);
-        down.post(CGEventTapLocation::HID);
+        post(&down, target_pid);
         // 3. keyup key (flags cleared)
         let up = CGEvent::new_keyboard_event(source.clone(), code, false)
             .map_err(|_| anyhow!("CGEvent keyup creation failed"))?;
         up.set_flags(CGEventFlags::CGEventFlagNull);
-        up.post(CGEventTapLocation::HID);
+        post(&up, target_pid);
         // 4. keyup modifiers in reverse order (flags cleared)
         for (_, mk) in mods.iter().rev() {
             let e = CGEvent::new_keyboard_event(source.clone(), *mk, false)
                 .map_err(|_| anyhow!("CGEvent modifier keyup creation failed"))?;
             e.set_flags(CGEventFlags::CGEventFlagNull);
-            e.post(CGEventTapLocation::HID);
+            post(&e, target_pid);
         }
         debug!(
             keycode = code,
             mods = mods.len(),
+            target_pid,
             "KeyPress done (chord keydown+keyup posted)"
         );
         Ok(GuiResult {
@@ -2058,17 +2238,21 @@ mod tests {
             GuiAction::Click {
                 ax_label: Some("OK".into()),
                 ax_position: Some((1.0, 2.0)),
+                target_pid: None,
             },
             GuiAction::Click {
                 ax_label: None,
                 ax_position: None,
+                target_pid: Some(4242),
             },
             GuiAction::TypeText {
                 text: "hello".into(),
+                target_pid: None,
             },
             GuiAction::KeyPress {
                 key: "Return".into(),
                 modifiers: vec![],
+                target_pid: None,
             },
             GuiAction::Screenshot {
                 mask_sensitive: false,
@@ -2326,6 +2510,7 @@ mod tests {
             .execute(GuiAction::KeyPress {
                 key: "totally-fake-key".into(),
                 modifiers: vec![],
+                target_pid: None,
             })
             .unwrap();
         if GuiController::ax_trusted() {
@@ -2460,6 +2645,7 @@ mod tests {
             .execute(GuiAction::KeyPress {
                 key: "Tab".into(),
                 modifiers: vec!["hyper".into()],
+                target_pid: None,
             })
             .unwrap();
         if GuiController::ax_trusted() {
@@ -2846,7 +3032,10 @@ mod tests {
             allow_type_into_secure: false,
         });
         let r = ctrl
-            .execute(GuiAction::TypeText { text: "x".into() })
+            .execute(GuiAction::TypeText {
+                text: "x".into(),
+                target_pid: None,
+            })
             .unwrap();
         if GuiController::ax_trusted() {
             // trusted + current focused app not TextEdit → C-13 interception (focused-app-not-allowed);
@@ -3091,6 +3280,7 @@ mod tests {
             GuiAction::Click {
                 ax_label: None,
                 ax_position: None,
+                target_pid: None,
             },
             GuiAction::Wait { seconds: 0.0 },
         ];
@@ -3187,10 +3377,28 @@ mod tests {
                 "{name} defines no idempotency yet"
             );
         }
+        // Issue #87: pid-target background write modes — click (AXPress), type_text (AX
+        // set_value), key_press (CGEventPostToPid) reached a named non-frontmost app without
+        // pointer move / foreground change / focus steal (live-verified on macOS 26.6.2), so
+        // they now claim background_write + no focus requirement.
+        for name in ["click", "type_text", "key_press"] {
+            let cap = matrix[name];
+            assert!(!cap.background_read, "{name} is not read-only");
+            assert!(
+                cap.background_write,
+                "{name} has a verified pid-target background mode"
+            );
+            assert!(
+                !cap.requires_focus,
+                "{name} supports operating without focus (target_pid mode)"
+            );
+            assert!(!cap.guest_ax, "{name} runs in-process, not guest AX");
+            assert!(
+                !cap.idempotency_support,
+                "{name} defines no duplicate-request semantics yet"
+            );
+        }
         for name in [
-            "click",
-            "type_text",
-            "key_press",
             "hold_key",
             "scroll",
             "drag",
@@ -3227,7 +3435,7 @@ mod tests {
     /// the 5 contract fields.
     #[test]
     fn capability_schema_and_serde() {
-        assert_eq!(GUI_CAPABILITY_SCHEMA_VERSION, 1);
+        assert_eq!(GUI_CAPABILITY_SCHEMA_VERSION, 2);
         let cap: ActionCapability = serde_json::from_value(serde_json::json!({
             "background_read": false, "background_write": false, "requires_focus": true,
             "guest_ax": false, "idempotency_support": false
@@ -3242,6 +3450,119 @@ mod tests {
                 "guest_ax": false, "idempotency_support": false
             })
         );
+        // Issue #87: CAP_BG_WRITE contract — the background-write classification.
+        let v = serde_json::to_value(CAP_BG_WRITE).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "background_read": false, "background_write": true, "requires_focus": false,
+                "guest_ax": false, "idempotency_support": false
+            })
+        );
+    }
+
+    /// Issue #87: target_pid is additive + optional — old JSON (no target_pid) still
+    /// deserializes (backward compat), Some parses, and the field is omitted when None.
+    #[test]
+    fn issue87_target_pid_serde() {
+        let old: GuiAction =
+            serde_json::from_str(r#"{"kind":"click","ax_label":null,"ax_position":null}"#).unwrap();
+        assert!(matches!(
+            old,
+            GuiAction::Click {
+                target_pid: None,
+                ..
+            }
+        ));
+        let bg: GuiAction = serde_json::from_str(
+            r#"{"kind":"key_press","key":"Return","modifiers":[],"target_pid":4242}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            bg,
+            GuiAction::KeyPress {
+                target_pid: Some(4242),
+                ..
+            }
+        ));
+        let s = serde_json::to_string(&GuiAction::TypeText {
+            text: "hi".into(),
+            target_pid: None,
+        })
+        .unwrap();
+        assert!(!s.contains("target_pid"), "omitted when None: {s}");
+        let s = serde_json::to_string(&GuiAction::Scroll {
+            dx: 0,
+            dy: 0,
+            at: Some((1.0, 1.0)),
+        })
+        .unwrap();
+        assert!(
+            !s.contains("target_pid"),
+            "scroll has no pid-target mode: {s}"
+        );
+    }
+
+    /// Issue #87: C-13 for the pid-target background modes — a target pid whose bundle
+    /// cannot be resolved (dead pid) is rejected fail-closed (background-target-unresolved),
+    /// regardless of allowlist contents. Works on untrusted hosts too (AX read errors either
+    /// way, both paths reject).
+    #[test]
+    fn issue87_background_target_dead_pid_rejected() {
+        let ctrl = GuiController::new_with_config(GuiConfig {
+            allowed_bundle_ids: Some(["com.apple.TextEdit".to_string()].into_iter().collect()),
+            allow_type_into_secure: false,
+        });
+        let r = ctrl
+            .background_target_not_allowed(999_999_999)
+            .expect("dead pid must be rejected");
+        assert!(!r.ok);
+        let msg = r.error.as_deref().unwrap_or("");
+        assert!(msg.contains("background-target-unresolved"), "error: {msg}");
+    }
+
+    /// Issue #87: capability classification — the 3 verified pid-target write actions carry
+    /// background_write=true + requires_focus=false; the schema version bumped to 2.
+    #[test]
+    fn issue87_background_write_capability() {
+        assert_eq!(GUI_CAPABILITY_SCHEMA_VERSION, 2);
+        let actions = vec![
+            GuiAction::Click {
+                ax_label: None,
+                ax_position: None,
+                target_pid: None,
+            },
+            GuiAction::TypeText {
+                text: String::new(),
+                target_pid: None,
+            },
+            GuiAction::KeyPress {
+                key: String::new(),
+                modifiers: Vec::new(),
+                target_pid: None,
+            },
+        ];
+        for a in &actions {
+            let cap = a.capability();
+            assert!(
+                cap.background_write,
+                "{} must claim background write",
+                a.action_name()
+            );
+            assert!(
+                !cap.requires_focus,
+                "{} must not require focus",
+                a.action_name()
+            );
+            assert_eq!(cap, CAP_BG_WRITE, "{} uses CAP_BG_WRITE", a.action_name());
+        }
+        // pointer-semantics + foreground actions keep the honest false
+        let hover = GuiAction::Hover {
+            ax_position: (0.0, 0.0),
+        }
+        .capability();
+        assert!(!hover.background_write);
+        assert!(hover.requires_focus);
     }
 
     /// Issue #84: NSWorkspace frontmost fallback resolves a non-empty bundle id + positive pid

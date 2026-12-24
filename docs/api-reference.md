@@ -68,21 +68,32 @@ Exit-code contract: `0` success; `-124` timeout; `-1` blocked by Security Guard 
 
 20 `GuiAction` variants over AXUIElement + CoreGraphics + CGEvent synthesis, coordinate-mapping `scale_factor`, display-capability query, batch actions and batch mouse-move path, screenshot with sensitive-region masking. TCC grants required: Accessibility (AX actions) and Screen Recording (screenshots) are probed separately (audit C-11/C-12/C-13).
 
-### Capability matrix (v0.2.31, issue #82)
+### Capability matrix (v0.2.31 issue #82; v2 semantics v0.2.34 issue #87)
 
 `FusionSandboxExecutor.capabilities()` (read-only; UDS method `executor.capabilities`) returns the schema-versioned per-action capability matrix:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "actions": {
     "screenshot": {"background_read": true,  "background_write": false, "requires_focus": false, "guest_ax": false, "idempotency_support": false},
-    "click":      {"background_read": false, "background_write": false, "requires_focus": true,  "guest_ax": false, "idempotency_support": false}
+    "click":      {"background_read": false, "background_write": true,  "requires_focus": false, "guest_ax": false, "idempotency_support": false},
+    "scroll":     {"background_read": false, "background_write": false, "requires_focus": true,  "guest_ax": false, "idempotency_support": false}
   }
 }
 ```
 
 Keys are snake_case `GuiAction` kind names (20 entries). Honesty-first contract: `background_write` and `idempotency_support` are `false` for every action until real-app evidence exists (non-frontmost window receives the operation without host pointer move / foreground change / keyboard focus steal; duplicate-request semantics across transport loss defined). Consumers (fusion-osagent) must deny background writes based on this matrix, not assumptions. A `schema_version` bump accompanies any capability flip.
+
+### Background write mode (v0.2.34, issue #87)
+
+`click`, `type_text` and `key_press` accept an optional `target_pid` (pid of the target app). With `target_pid` set the operation is delivered directly to that process — AXPress for click, AX `set_value` for type_text, `CGEventPostToPid` for key_press — without moving the host pointer, changing the foreground app, or stealing keyboard focus (live-verified against a non-frontmost app on macOS 26.6.2). The same bundle allowlist (C-13) applies to the target app; an unresolvable target pid is rejected fail-closed (`background-target-unresolved`). Omitting `target_pid` keeps the unchanged foreground path. `scroll` has no pid-target mode (refuted live — posted wheel events do not reach a non-frontmost app's scroll view).
+
+```python
+ex.gui_action({"kind": "click", "ax_label": "OK", "target_pid": 12345})
+ex.gui_action({"kind": "type_text", "text": "hello", "target_pid": 12345})
+ex.gui_action({"kind": "key_press", "key": "Return", "modifiers": ["cmd"], "target_pid": 12345})
+```
 
 ## IPC service
 
