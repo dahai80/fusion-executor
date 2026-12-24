@@ -1441,8 +1441,7 @@ mod tests {
         // PATH resolution target keeps them deterministic. No-op when node resolves inside the
         // baseline-trusted dirs (CI) — same trust class as the venv bin dir above (test env, not
         // a security claim about the host).
-        if let Some(dir) = resolve_on_path("node").and_then(|p| p.parent().map(Path::to_path_buf))
-        {
+        if let Some(dir) = resolve_on_path("node").and_then(|p| p.parent().map(Path::to_path_buf)) {
             if let Some(s) = dir.to_str() {
                 trusted.push(s.to_string());
             }
