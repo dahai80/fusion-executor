@@ -3096,13 +3096,21 @@ mod tests {
         ];
         let results = ctrl.gui_action_batch(actions);
         if GuiController::ax_trusted() {
-            // Trusted machine: Click[1] has no label/position → resolve_click_position errors
-            // (propagated via ?) → the batch call itself returns Err. Same contract as the
-            // untargeted double_click test above.
-            assert!(
-                results.is_err(),
-                "trusted click without target should error the batch"
-            );
+            // Trusted machine: an untargeted Click must never report ok:true. It either
+            // errors (resolve_click_position propagates via ?) or the C-13 allowlist guard
+            // rejects the focused app first (Ok with ok:false) — both are valid depending on
+            // the frontmost app and the machine's allowlist, so assert only the shared
+            // contract instead of one branch.
+            match results {
+                Err(_) => {}
+                Ok(results) => {
+                    assert_eq!(results.len(), 3, "should collect 3 step results");
+                    assert!(
+                        !results[1].ok,
+                        "trusted untargeted click must not report ok:true"
+                    );
+                }
+            }
         } else {
             let results = results.unwrap();
             assert_eq!(results.len(), 3, "should collect 3 step results");
