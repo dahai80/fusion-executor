@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.30
+version: 0.2.33
 updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.33] — 2026-12
+
+### Fixed
+- Test-only: `gui_action_batch_sequential_collects` trusted-branch assertion made machine-independent (PR #86, follow-up to #85 / issue #84 — fixes the main-CI failure on the v0.2.32 release commit, run 51538426531). On a trusted AX machine the untargeted Click in the batch errors only when the focused app passes the C-13 allowlist; a C-13-denied app returns `Ok(ok:false)` instead. The test now asserts the machine-independent contract — the click never reports `ok:true`; `Err` or `Ok(ok:false)` both valid. No product-code changes; 534 Rust + 358 Python green.
 
 ## [0.2.32] — 2026-12
 
