@@ -684,13 +684,15 @@ impl GuiController {
     /// Returns (bundle_id, pid).
     fn frontmost_via_workspace() -> Result<(String, i32)> {
         use objc2_app_kit::NSWorkspace;
-        let ws = unsafe { NSWorkspace::sharedWorkspace() };
-        let app = unsafe { ws.frontmostApplication() }
+        let ws = NSWorkspace::sharedWorkspace();
+        let app = ws
+            .frontmostApplication()
             .ok_or(anyhow!("NSWorkspace reports no frontmost application"))?;
-        let bundle = unsafe { app.bundleIdentifier() }
+        let bundle = app
+            .bundleIdentifier()
             .ok_or(anyhow!("frontmost application has no bundle identifier"))?
             .to_string();
-        let pid = unsafe { app.processIdentifier() };
+        let pid = app.processIdentifier();
         debug!(bundle_id = %bundle, pid, "frontmost app resolved via NSWorkspace");
         Ok((bundle, pid))
     }
