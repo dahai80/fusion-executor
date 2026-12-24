@@ -444,15 +444,31 @@ impl GuiController {
     /// Used for bundle allowlist checks of HID-post input synthesis methods
     /// (key_press/hold_key/scroll/drag/hover).
     fn focused_app_bundle(&self) -> Result<String> {
-        let app = Self::focused_app()?;
+        let app = match Self::focused_app() {
+            Ok(app) => app,
+            // Issue #84: if even the fallback element resolution failed, try the pure
+            // NSWorkspace bundle id before giving up (C-13 stays fail-closed when this
+            // also errors).
+            Err(e) => {
+                warn!(error = %e, "focused_app failed, reading bundle id via NSWorkspace");
+                return Self::frontmost_via_workspace().map(|(bundle, _)| bundle);
+            }
+        };
         let attr = AXAttribute::<CFType>::new(&CFString::from_static_string("AXBundleIdentifier"));
-        let cf: CFType = app
-            .attribute(&attr)
-            .map_err(|e| anyhow!("failed to read AXBundleIdentifier: {e}"))?;
-        let s = cf
-            .downcast::<CFString>()
-            .ok_or_else(|| anyhow!("AXBundleIdentifier is not a CFString"))?;
-        Ok(s.to_string())
+        match app.attribute(&attr) {
+            Ok(cf) => {
+                let s = cf
+                    .downcast::<CFString>()
+                    .ok_or_else(|| anyhow!("AXBundleIdentifier is not a CFString"))?;
+                Ok(s.to_string())
+            }
+            // App-scoped AXBundleIdentifier can also fail while the workspace path works
+            // (issue #84 isolation table) — fall back rather than reject.
+            Err(e) => {
+                warn!(error = %e, "AXBundleIdentifier read failed, falling back to NSWorkspace");
+                Self::frontmost_via_workspace().map(|(bundle, _)| bundle)
+            }
+        }
     }
 
     /// C-13: check whether the focused app's bundle is allowlisted, at the top of every
@@ -643,11 +659,42 @@ impl GuiController {
         let attr = AXAttribute::<CFType>::new(&CFString::from_static_string(
             kAXFocusedApplicationAttribute,
         ));
-        let cf: CFType = syswide
-            .attribute(&attr)
-            .map_err(|e| anyhow!("failed to get focused app: {e}"))?;
-        cf.downcast::<AXUIElement>()
-            .ok_or_else(|| anyhow!("focused app type mismatch"))
+        match syswide.attribute(&attr) {
+            Ok(cf) => cf
+                .downcast::<AXUIElement>()
+                .ok_or_else(|| anyhow!("focused app type mismatch")),
+            Err(e) => {
+                // Issue #84 (macOS 26.5): the systemwide AXFocusedApplication read can fail with
+                // kAXErrorCannotComplete (-25204) even when AX is fully trusted and the session is
+                // unlocked — observed persistently, not cleared by reboot; only that one attribute
+                // is broken (systemwide AXRole ok, app-scoped reads ok, NSWorkspace ok). Treat the
+                // error as "fall back", not "reject": resolve the frontmost app via NSWorkspace
+                // (bundle id + pid, proven working) and build an app-scoped element from its pid
+                // (AXUIElementCreateApplication, proven working). Both paths failing still returns
+                // Err — the C-13 guard stays fail-closed.
+                warn!(error = %e, "systemwide AXFocusedApplication read failed, falling back to NSWorkspace frontmost app");
+                let (_, pid) = Self::frontmost_via_workspace()?;
+                Ok(AXUIElement::application(pid))
+            }
+        }
+    }
+
+    /// Issue #84 fallback: resolve the frontmost app via NSWorkspace.sharedWorkspace()
+    /// .frontmostApplication — independent of the AX systemwide focused-app attribute.
+    /// Returns (bundle_id, pid).
+    fn frontmost_via_workspace() -> Result<(String, i32)> {
+        use objc2_app_kit::NSWorkspace;
+        let ws = NSWorkspace::sharedWorkspace();
+        let app = ws
+            .frontmostApplication()
+            .ok_or(anyhow!("NSWorkspace reports no frontmost application"))?;
+        let bundle = app
+            .bundleIdentifier()
+            .ok_or(anyhow!("frontmost application has no bundle identifier"))?
+            .to_string();
+        let pid = app.processIdentifier();
+        debug!(bundle_id = %bundle, pid, "frontmost app resolved via NSWorkspace");
+        Ok((bundle, pid))
     }
 
     fn click(&self, ax_label: Option<&str>, ax_position: Option<(f64, f64)>) -> Result<GuiResult> {
@@ -3047,11 +3094,20 @@ mod tests {
             },
             GuiAction::Wait { seconds: 0.0 },
         ];
-        let results = ctrl.gui_action_batch(actions).unwrap();
-        assert_eq!(results.len(), 3, "should collect 3 step results");
-        assert!(results[0].ok, "Wait[0] trusted-independent should be ok");
-        assert!(results[2].ok, "Wait[2] trusted-independent should be ok");
-        if !GuiController::ax_trusted() {
+        let results = ctrl.gui_action_batch(actions);
+        if GuiController::ax_trusted() {
+            // Trusted machine: Click[1] has no label/position → resolve_click_position errors
+            // (propagated via ?) → the batch call itself returns Err. Same contract as the
+            // untargeted double_click test above.
+            assert!(
+                results.is_err(),
+                "trusted click without target should error the batch"
+            );
+        } else {
+            let results = results.unwrap();
+            assert_eq!(results.len(), 3, "should collect 3 step results");
+            assert!(results[0].ok, "Wait[0] trusted-independent should be ok");
+            assert!(results[2].ok, "Wait[2] trusted-independent should be ok");
             assert!(
                 !results[1].ok,
                 "CI without TCC: Click[1] should degrade to ok:false"
@@ -3177,6 +3233,33 @@ mod tests {
                 "background_read": true, "background_write": false, "requires_focus": false,
                 "guest_ax": false, "idempotency_support": false
             })
+        );
+    }
+
+    /// Issue #84: NSWorkspace frontmost fallback resolves a non-empty bundle id + positive pid
+    /// independent of the AX systemwide focused-app attribute (which returns kAXErrorCannotComplete
+    /// on macOS 26.x). bundleIdentifier needs no TCC grant — runs on CI too.
+    #[test]
+    fn issue84_frontmost_via_workspace_fallback() {
+        let (bundle, pid) = GuiController::frontmost_via_workspace()
+            .expect("NSWorkspace frontmost app should resolve on any GUI session");
+        assert!(!bundle.is_empty(), "bundle id should be non-empty");
+        assert!(pid > 0, "pid should be positive: {pid}");
+    }
+
+    /// Issue #84: focused_app_bundle succeeds end-to-end even when the systemwide
+    /// AXFocusedApplication read fails — the fallback chain (AX element via pid →
+    /// AXBundleIdentifier → NSWorkspace bundle id) keeps C-13 resolution working.
+    /// On machines where the systemwide read works, the primary path passes anyway.
+    #[test]
+    fn issue84_focused_app_bundle_survives_systemwide_failure() {
+        let ctrl = GuiController::new();
+        let bundle = ctrl
+            .focused_app_bundle()
+            .expect("focused_app_bundle should resolve via primary or fallback path");
+        assert!(
+            !bundle.is_empty(),
+            "bundle id should be non-empty: {bundle}"
         );
     }
 }

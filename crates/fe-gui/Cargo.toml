@@ -17,6 +17,8 @@ core-foundation.workspace = true
 core-foundation-sys.workspace = true
 accessibility.workspace = true
 accessibility-sys.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSWorkspace", "NSRunningApplication"] }
 png.workspace = true
 base64.workspace = true
 
