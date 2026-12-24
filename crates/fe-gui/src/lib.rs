@@ -825,16 +825,42 @@ impl GuiController {
     /// pid-target modes). Same raw "AXBundleIdentifier" attribute read as
     /// focused_app_bundle — but on the explicit AXUIElement::application(pid) element,
     /// so it never depends on what is frontmost.
+    /// Issue #89: the app-scoped AXBundleIdentifier read fails on the same isolation
+    /// table where #84 saw focused-path failures (observed kAXErrorAttributeUnsupported
+    /// on macOS 26.5 for valid pids). Mirror the #84 fallback: before rejecting, resolve
+    /// the bundle id via NSRunningApplication (non-AX, LaunchServices). Both paths
+    /// failing still Err — C-13 stays fail-closed (dead pid must reject).
     fn background_target_bundle(pid: i32) -> Result<String> {
         let app = AXUIElement::application(pid);
         let attr = AXAttribute::<CFType>::new(&CFString::from_static_string("AXBundleIdentifier"));
-        let cf = app.attribute(&attr).map_err(|e| {
-            anyhow!("background target pid {pid} AXBundleIdentifier read failed: {e}")
-        })?;
-        let s = cf
-            .downcast::<CFString>()
-            .ok_or_else(|| anyhow!("background target AXBundleIdentifier is not a CFString"))?;
-        Ok(s.to_string())
+        match app.attribute(&attr) {
+            Ok(cf) => {
+                let s = cf.downcast::<CFString>().ok_or_else(|| {
+                    anyhow!("background target AXBundleIdentifier is not a CFString")
+                })?;
+                Ok(s.to_string())
+            }
+            Err(e) => {
+                warn!(
+                    pid,
+                    error = %e,
+                    "background target AXBundleIdentifier read failed, falling back to NSRunningApplication (issue #89)"
+                );
+                Self::background_target_bundle_via_running_app(pid)
+                    .ok_or_else(|| anyhow!("background target pid {pid} AXBundleIdentifier read failed: {e} (NSRunningApplication fallback also failed)"))
+            }
+        }
+    }
+
+    /// Issue #89: non-AX bundle resolution — NSRunningApplication
+    /// runningApplicationWithProcessIdentifier + bundleIdentifier. Returns None when the
+    /// pid has no running application or the bundle id is unavailable.
+    fn background_target_bundle_via_running_app(pid: i32) -> Option<String> {
+        use objc2_app_kit::NSRunningApplication;
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        let bundle = app.bundleIdentifier()?.to_string();
+        debug!(pid, bundle_id = %bundle, "background target bundle resolved via NSRunningApplication");
+        Some(bundle)
     }
 
     /// C-13 for the pid-target background modes (issue #87): resolve the target pid's bundle
@@ -3519,6 +3545,41 @@ mod tests {
         assert!(!r.ok);
         let msg = r.error.as_deref().unwrap_or("");
         assert!(msg.contains("background-target-unresolved"), "error: {msg}");
+    }
+
+    /// Issue #89: the NSRunningApplication fallback resolves a live pid's bundle id
+    /// non-AX (matches the LaunchServices-reported bundle). Skips when the host has
+    /// no frontmost app (headless CI edge).
+    #[test]
+    fn issue89_running_app_fallback_resolves_live_pid() {
+        let Ok((bundle, pid)) = GuiController::frontmost_via_workspace() else {
+            return; // no frontmost app on this host — nothing to assert
+        };
+        let got = GuiController::background_target_bundle_via_running_app(pid);
+        assert_eq!(
+            got.as_deref(),
+            Some(bundle.as_str()),
+            "pid {pid} bundle mismatch"
+        );
+    }
+
+    /// Issue #89: dead pid — the fallback ALSO fails (None) and background_target_bundle
+    /// still rejects fail-closed with a message naming both failed paths.
+    #[test]
+    fn issue89_dead_pid_fallback_fails_closed() {
+        assert!(GuiController::background_target_bundle_via_running_app(999_999_999).is_none());
+        let err = GuiController::background_target_bundle(999_999_999)
+            .err()
+            .expect("dead pid must still Err");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("AXBundleIdentifier read failed"),
+            "error: {msg}"
+        );
+        assert!(
+            msg.contains("NSRunningApplication fallback also failed"),
+            "error must name the fallback: {msg}"
+        );
     }
 
     /// Issue #87: capability classification — the 3 verified pid-target write actions carry
