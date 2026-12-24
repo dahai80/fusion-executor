@@ -136,6 +136,174 @@ pub enum GuiAction {
     DisplayInfo {},
 }
 
+// Issue #82: capability-honest GUI metadata — per-operation invasiveness contract for
+// capability-aware consumers (fusion-osagent Task 8). Design-level constants, not runtime
+// availability: every host-input action is synthesized with CGEvent HID posting, which moves
+// the host pointer or targets the focused app — so NOTHING is presented as non-invasive
+// background automation until real-app evidence proves otherwise (background_write stays
+// false; flipping it requires evidence a named non-frontmost window received the operation
+// without moving the pointer, changing the foreground app, or stealing keyboard focus).
+// guest_ax=false: AX trust is a process-level TCC grant of THIS binary, never a guest session.
+// idempotency_support=false: duplicate request-ID behavior across transport loss is not
+// defined/served — best-effort client keys do not count (issue's explicit bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionCapability {
+    pub background_read: bool,
+    pub background_write: bool,
+    pub requires_focus: bool,
+    pub guest_ax: bool,
+    pub idempotency_support: bool,
+}
+
+const CAP_READ: ActionCapability = ActionCapability {
+    background_read: true,
+    background_write: false,
+    requires_focus: false,
+    guest_ax: false,
+    idempotency_support: false,
+};
+
+const CAP_INPUT: ActionCapability = ActionCapability {
+    background_read: false,
+    background_write: false,
+    requires_focus: true,
+    guest_ax: false,
+    idempotency_support: false,
+};
+
+impl GuiAction {
+    /// Snake-case action name (matches the serde "kind" tag wire value).
+    pub fn action_name(&self) -> &'static str {
+        match self {
+            GuiAction::FocusApp { .. } => "focus_app",
+            GuiAction::Click { .. } => "click",
+            GuiAction::TypeText { .. } => "type_text",
+            GuiAction::KeyPress { .. } => "key_press",
+            GuiAction::HoldKey { .. } => "hold_key",
+            GuiAction::Screenshot { .. } => "screenshot",
+            GuiAction::InspectTree {} => "inspect_tree",
+            GuiAction::Scroll { .. } => "scroll",
+            GuiAction::Drag { .. } => "drag",
+            GuiAction::DoubleClick { .. } => "double_click",
+            GuiAction::TripleClick { .. } => "triple_click",
+            GuiAction::RightClick { .. } => "right_click",
+            GuiAction::Hover { .. } => "hover",
+            GuiAction::WindowClose { .. } => "window_close",
+            GuiAction::WindowMinimize { .. } => "window_minimize",
+            GuiAction::WindowZoom { .. } => "window_zoom",
+            GuiAction::WindowResize { .. } => "window_resize",
+            GuiAction::Wait { .. } => "wait",
+            GuiAction::MovePath { .. } => "move_path",
+            GuiAction::DisplayInfo {} => "display_info",
+        }
+    }
+
+    /// Per-operation capability record (issue #82). Exhaustive match — adding a GuiAction
+    /// variant forces a classification decision here (compile error otherwise).
+    pub fn capability(&self) -> ActionCapability {
+        match self {
+            // non-invasive reads / pure waits: no HID posting, no pointer or focus change
+            GuiAction::Screenshot { .. }
+            | GuiAction::InspectTree {}
+            | GuiAction::DisplayInfo {} => CAP_READ,
+            // Wait sleeps in-place: touches nothing, safe to run against a busy host
+            GuiAction::Wait { .. } => CAP_READ,
+            // everything else posts CGEvent HID input or changes window/foreground state:
+            // FocusApp activates another app; Click/Hover/Scroll/Drag/*Click/MovePath move the
+            // host pointer; TypeText/KeyPress/HoldKey inject keystrokes into the focused app;
+            // Window* actions mutate window state of the (by necessity) frontmost app.
+            GuiAction::FocusApp { .. }
+            | GuiAction::Click { .. }
+            | GuiAction::TypeText { .. }
+            | GuiAction::KeyPress { .. }
+            | GuiAction::HoldKey { .. }
+            | GuiAction::Scroll { .. }
+            | GuiAction::Drag { .. }
+            | GuiAction::DoubleClick { .. }
+            | GuiAction::TripleClick { .. }
+            | GuiAction::RightClick { .. }
+            | GuiAction::Hover { .. }
+            | GuiAction::WindowClose { .. }
+            | GuiAction::WindowMinimize { .. }
+            | GuiAction::WindowZoom { .. }
+            | GuiAction::WindowResize { .. }
+            | GuiAction::MovePath { .. } => CAP_INPUT,
+        }
+    }
+}
+
+/// Issue #82: full per-action matrix keyed by snake_case action name + protocol schema
+/// version. Authenticated read-only surface (no execution, no TCC dependency).
+pub const GUI_CAPABILITY_SCHEMA_VERSION: u32 = 1;
+
+pub fn gui_capability_matrix() -> Vec<(&'static str, ActionCapability)> {
+    let all: [GuiAction; 20] = [
+        GuiAction::FocusApp {
+            bundle_id: String::new(),
+        },
+        GuiAction::Click {
+            ax_label: None,
+            ax_position: None,
+        },
+        GuiAction::TypeText {
+            text: String::new(),
+        },
+        GuiAction::KeyPress {
+            key: String::new(),
+            modifiers: Vec::new(),
+        },
+        GuiAction::HoldKey {
+            key: String::new(),
+            duration_ms: 0,
+        },
+        GuiAction::Screenshot {
+            mask_sensitive: false,
+        },
+        GuiAction::InspectTree {},
+        GuiAction::Scroll {
+            dx: 0,
+            dy: 0,
+            at: None,
+        },
+        GuiAction::Drag {
+            from: (0.0, 0.0),
+            to: (0.0, 0.0),
+        },
+        GuiAction::DoubleClick {
+            ax_label: None,
+            ax_position: None,
+        },
+        GuiAction::TripleClick {
+            ax_label: None,
+            ax_position: None,
+        },
+        GuiAction::RightClick {
+            ax_label: None,
+            ax_position: None,
+        },
+        GuiAction::Hover {
+            ax_position: (0.0, 0.0),
+        },
+        GuiAction::WindowClose { bundle_id: None },
+        GuiAction::WindowMinimize { bundle_id: None },
+        GuiAction::WindowZoom { bundle_id: None },
+        GuiAction::WindowResize {
+            bundle_id: None,
+            width: 0.0,
+            height: 0.0,
+        },
+        GuiAction::Wait { seconds: 0.0 },
+        GuiAction::MovePath {
+            points: Vec::new(),
+            duration_ms: 0,
+        },
+        GuiAction::DisplayInfo {},
+    ];
+    all.iter()
+        .map(|a| (a.action_name(), a.capability()))
+        .collect()
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GuiResult {
     pub ok: bool,
@@ -2889,5 +3057,126 @@ mod tests {
                 "CI without TCC: Click[1] should degrade to ok:false"
             );
         }
+    }
+
+    /// Issue #82: capability matrix covers every GuiAction variant (20) and names match the
+    /// serde kind tags exactly.
+    #[test]
+    fn capability_matrix_covers_all_actions() {
+        let matrix = gui_capability_matrix();
+        assert_eq!(
+            matrix.len(),
+            20,
+            "matrix must cover all 20 GuiAction variants"
+        );
+        let names: Vec<&str> = matrix.iter().map(|(n, _)| *n).collect();
+        for expected in [
+            "focus_app",
+            "click",
+            "type_text",
+            "key_press",
+            "hold_key",
+            "screenshot",
+            "inspect_tree",
+            "scroll",
+            "drag",
+            "double_click",
+            "triple_click",
+            "right_click",
+            "hover",
+            "window_close",
+            "window_minimize",
+            "window_zoom",
+            "window_resize",
+            "wait",
+            "move_path",
+            "display_info",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "matrix missing action name {expected}"
+            );
+        }
+        assert!(
+            names
+                .iter()
+                .all(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_')),
+            "action names must be snake_case (serde kind tag parity)"
+        );
+    }
+
+    /// Issue #82: honesty classification — read ops report background_read=true +
+    /// requires_focus=false; input/foreground ops report background_write=false +
+    /// requires_focus=true.
+    #[test]
+    fn capability_classification_is_honest() {
+        let matrix: std::collections::HashMap<&str, ActionCapability> =
+            gui_capability_matrix().into_iter().collect();
+        for name in ["screenshot", "inspect_tree", "display_info", "wait"] {
+            let cap = matrix[name];
+            assert!(cap.background_read, "{name} is read-only");
+            assert!(!cap.background_write, "{name} must not claim write");
+            assert!(!cap.requires_focus, "{name} needs no foreground app");
+            assert!(!cap.guest_ax, "{name} runs in-process, not guest AX");
+            assert!(
+                !cap.idempotency_support,
+                "{name} defines no idempotency yet"
+            );
+        }
+        for name in [
+            "click",
+            "type_text",
+            "key_press",
+            "hold_key",
+            "scroll",
+            "drag",
+            "double_click",
+            "triple_click",
+            "right_click",
+            "hover",
+            "focus_app",
+            "window_close",
+            "window_minimize",
+            "window_zoom",
+            "window_resize",
+            "move_path",
+        ] {
+            let cap = matrix[name];
+            assert!(!cap.background_read, "{name} is not read-only");
+            assert!(
+                !cap.background_write,
+                "{name} must not claim background write without real-app evidence"
+            );
+            assert!(
+                cap.requires_focus,
+                "{name} posts CGEvent HID / changes foreground"
+            );
+            assert!(!cap.guest_ax, "{name} runs in-process, not guest AX");
+            assert!(
+                !cap.idempotency_support,
+                "{name} defines no duplicate-request semantics yet"
+            );
+        }
+    }
+
+    /// Issue #82: schema version + serde round-trip — ActionCapability serializes to exactly
+    /// the 5 contract fields.
+    #[test]
+    fn capability_schema_and_serde() {
+        assert_eq!(GUI_CAPABILITY_SCHEMA_VERSION, 1);
+        let cap: ActionCapability = serde_json::from_value(serde_json::json!({
+            "background_read": false, "background_write": false, "requires_focus": true,
+            "guest_ax": false, "idempotency_support": false
+        }))
+        .unwrap();
+        assert_eq!(cap, CAP_INPUT);
+        let v = serde_json::to_value(CAP_READ).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "background_read": true, "background_write": false, "requires_focus": false,
+                "guest_ax": false, "idempotency_support": false
+            })
+        );
     }
 }

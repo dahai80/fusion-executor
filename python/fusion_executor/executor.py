@@ -17,6 +17,7 @@ from .models import (
     GlobEntry,
     GrepMatch,
     GrepOutput,
+    GuiCapabilities,
     GuiResult,
     MultiEditItem,
     RollbackPolicy,
@@ -714,6 +715,21 @@ class FusionSandboxExecutor:
             sum(1 for r in results if r.ok),
         )
         return results
+
+    def capabilities(self) -> GuiCapabilities:
+        # Issue #82: read-only GUI capability query — returns the schema-versioned per-action
+        # matrix. Honesty-first: background_write is false for every action until real-app
+        # evidence exists that a named non-frontmost window receives the operation without
+        # moving the host pointer / changing the foreground app / stealing keyboard focus.
+        logger.debug("capabilities query")
+        raw = self._native.capabilities()
+        result = GuiCapabilities.model_validate(raw)
+        logger.info(
+            "capabilities done schema_version=%s actions=%d",
+            result.schema_version,
+            len(result.actions),
+        )
+        return result
 
     def telemetry_stream(
         self,

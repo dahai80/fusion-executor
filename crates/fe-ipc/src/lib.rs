@@ -9,6 +9,7 @@
 //
 // Methods: executor.health/execute/execute_stream/telemetry_stream/snapshot_create/list_snapshots/rollback/gui_action/diagnostics
 //          executor.file_edit/glob/grep/apply_patch/replace_function/shutdown
+//          executor.capabilities  (issue #82 — read-only GUI capability matrix, schema_version + per-action)
 //          executor.subscribe/unsubscribe  (v1.5 #14 — bidirectional server-push)
 //
 // v1.5 #14 bidirectional server-push (PRD §5 — fusion-studio 120Hz dashboard broadcast):
@@ -2286,6 +2287,22 @@ async fn handle_method(
                 .gui_action_batch(actions)
                 .map_err(|e| (ERR_INTERNAL, format!("gui_action_batch failed: {e}")))?;
             Ok(serde_json::to_value(&results).unwrap_or(json!({})))
+        }
+        // Issue #82: authenticated read-only capability query — per-action invasiveness
+        // matrix + schema version. No execution, no TCC dependency; connection-level UDS
+        // auth (M-SEC-01) already gates the caller.
+        "executor.capabilities" => {
+            let (schema_version, matrix) = executor.gui_capabilities();
+            let actions: serde_json::Map<String, serde_json::Value> = matrix
+                .into_iter()
+                .map(|(name, cap)| {
+                    (
+                        name.to_string(),
+                        serde_json::to_value(cap).unwrap_or(json!({})),
+                    )
+                })
+                .collect();
+            Ok(json!({ "schema_version": schema_version, "actions": actions }))
         }
         "executor.metrics" => {
             // C-OPS-05: self-service metrics — exec counts + duration/stdio aggregates +
