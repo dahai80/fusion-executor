@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.35
+version: 0.2.36
 updated: 2026-12-24
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.36] — 2026-12
+
+### Added
+- Execution gate adoption (issue #91, from fusion-console auto-business execution-gateway Task 12): `ExecutionGate` (`python/fusion_executor/execution_gate.py`, pure-Python library, Executor stays stateless M-ARCH-1) — durable lease/epoch enforcement for downstream GUI/browser actions. Binding `{session_id, epoch, lease_id, operation_id, step_id, expires_at}` checked at enqueue / dequeue / pre_effect; revocation bans epoch first then cancels (audit event order asserted); queue persisted (atomic tmp + fsync + rename + dir fsync) before worker launch — worker death cannot lose a queued action, cancellation = tombstone never silent removal; duplicate step IDs idempotent, never repeated after revocation; unknown/expired/banned fail closed with auditable denial reasons; flock + in-process lock bounded timeout, sibling-process reload before decisions. Adopted with gate-compliance fixes (ruff UP006/UP045/SIM115, dead `DuplicateStep` removed, docstrings → comments). No `execute`/`gui_action` wiring yet — effect call sites bind at adoption time in the consumer flow (caller contract owned by fusion-console Task 12 acceptance). +13 tests. 539 Rust + 375 Python green.
 
 ## [0.2.35] — 2026-12
 
