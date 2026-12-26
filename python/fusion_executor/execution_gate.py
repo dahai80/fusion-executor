@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,16 @@ def _now() -> float:
 
 # Durable lease/epoch gate for downstream commercial actions.
 class ExecutionGate:
-    def __init__(self, path: Path, lock_timeout: float = 10.0):
+    def __init__(
+        self,
+        path: Path,
+        lock_timeout: float = 10.0,
+        suspend_check: Callable[[], bool] | None = None,
+    ):
+        # suspend_check (issue #94): external human-override latch, composed
+        # with lease/epoch checks — when it returns True the gate denies with
+        # reason `human_override` BEFORE the binding verdict (fail-closed).
+        self.suspend_check = suspend_check
         self.path = Path(path)
         self.lock_path = self.path.with_suffix(self.path.suffix + ".lock")
         self.lock_timeout = lock_timeout
@@ -145,6 +155,14 @@ class ExecutionGate:
         return self._with_lock(_apply)
 
     def _verdict_locked(self, binding: dict[str, Any]) -> dict[str, Any]:
+        if self.suspend_check is not None:
+            try:
+                suspended = bool(self.suspend_check())
+            except Exception as e:
+                logger.error("suspend_check failed — treating as suspended (fail-closed): %s", e)
+                suspended = True
+            if suspended:
+                return {"allowed": False, "reason": "human_override"}
         lease_id = str(binding.get("lease_id", ""))
         rec = self._state["bindings"].get(lease_id)
         if rec is None:
