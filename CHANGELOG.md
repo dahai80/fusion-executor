@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.37
+version: 0.2.38
 updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.38] — 2026-12
+
+### Added
+- Non-focus-stealing transparent overlay plane (issue #95, Phase 1 of the osagent non-blocking feedback plane): `OverlayManager` (`python/fusion_executor/overlay.py`) + helper subprocess `python -m fusion_executor._overlay_app` + `_overlay_ui.py` — highlight boxes, confirm dialogs, and a status bubble that never steal focus and are invisible to screen capture. Helper-subprocess architecture because macOS 26 hard-traps NSApplication UI off the process main thread (`NSUpdateCycleInitialize() is called off the main thread` — crash-report verified); the AppKit run loop runs on the child's MAIN thread, manager communicates JSON lines over stdin/stdout (req_id-matched responses, streamed confirm events, EOF rejects pending waiters, crash-isolated at the process boundary). Windows: borderless `NSStatusWindowLevel` (25/26), can-join-all-spaces + full-screen-auxiliary, never-activate (Accessory policy), `ignoresMouseEvents` except confirm buttons, `sharingType = NSWindowSharingNone` (`kCGWindowSharingState = 0`, capture-excluded — pairs with the #93 zero-self-capture filter), flipped content views matching capture + CGEvent logical-point coordinates, TTL sweep. API: `show_highlight(rect, color, ttl_ms)`, `show_confirm(rect, label)`, `set_status(text)`, `clear_all()` (synchronous HARD_ABORT destroy, composes with the #94 SUSPENDED latch), `stop()`. Live evidence (macOS 26.6.2): highlight + confirm + status bubble on-screen with CGWindowList bounds matching input top-left coords, frontmost app unchanged, `clear_all()` synchronous, clean stop. Synthetic cross-process clicks do not reach the status-level window in this environment (same event sanitization as the #94 keyboard posts); physical clicks route via standard AppKit machinery — confirm wiring unit-tested through dispatch + transport layers. +11 tests. No Rust changes. 539 Rust + 406 Python green.
 
 ## [0.2.37] — 2026-12
 
