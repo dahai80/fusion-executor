@@ -7,8 +7,8 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.36
-updated: 2026-12-24
+version: 0.2.37
+updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.37] — 2026-12
+
+### Added
+- Human-first HID override watcher (issue #94, Phase 1 of the osagent full-duplex human-first abort plane): `HidOverrideWatcher` (`python/fusion_executor/hid_override.py`, pure-Python orchestration, Executor stays stateless M-ARCH-1) — listen-only `CGEventTap` (ctypes backend, dedicated `CFRunLoop` thread; pyobjc cannot dispatch `CGEventTap` callbacks — verified silent no-callback live) latches LOCAL SUSPENDED synchronously in the event callback (no IPC in the abort path) on physical mouse displacement > 30px (windowed accumulator, 750ms idle reset) or double-Esc within 500ms; explicit `resume()` only, never auto-resume; `on_trigger(reason, ts_ms)` notification fires after the latch. Own-event attribution via `kCGEventSourceUnixProcessID == os.getpid()` — self-injected events never trigger. TCC fail-closed: tap creation failure raises `HidOverrideError` with actionable Input Monitoring + Accessibility guidance, `start()` never half-installs. `ExecutionGate` (issue #91) composes via new optional `suspend_check` callable checked in `_verdict_locked` before the lease/epoch verdict (denial reason `human_override`; a raising `suspend_check` treated as suspended — fail-closed). Live evidence (macOS 26.6.2): session-level tap installs + clean stop, cross-process posted mouse movement latched `mouse_displacement` at the 36px accumulation point, 500px self-post did not trigger. Note: synthetic cross-process keyboard posts do not traverse the tap on macOS 26 (surface as `kCGEventNull`) — Esc handling unit-tested over the same event pipeline; physical keyboard reaches the tap via the standard hardware path. +15 tests (synthetic event injection, no TCC needed on CI). No Rust changes. 539 Rust + 383 Python green.
 
 ## [0.2.36] — 2026-12
 
