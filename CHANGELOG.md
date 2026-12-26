@@ -7,7 +7,7 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.38
+version: 0.2.39
 updated: 2026-12-26
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.39] — 2026-12
+
+### Added
+- ScreenCaptureKit continuous frame stream with two-level change gating (issue #93, Phase 1 of the osagent continuous perception plane): `FrameStream` (`python/fusion_executor/frame_stream.py`, pure-Python orchestration, Executor stays stateless M-ARCH-1) — SCShareableContent display filter with own-pid windows excluded (zero self-capture; the #95 overlay plane additionally excluded at the WindowServer level via `NSWindowSharingNone`), `SCStreamConfiguration` at 1x logical points (capture coords == VLM grounding coords == CGEvent click coords == overlay coords), BGRA flat payload, `min_interval_ms` frame interval, `start(callback)`/`stop()` lifecycle (no capture when no subscriber). Two-level gating per the design doc: level 1 — SCK dirty-rects skip frames the compositor says are unchanged; level 2 — 4x-stride NumPy tile diff drops cursor-blink noise; drop < 0.08% changed area, dirty-ROI incremental emission 0.08-35%, full keyframe > 35% or 2000ms staleness or frontmost-app switch. Subscriber payload `{frame_bgra, width, height, dirty_rois, seq, ts_ms, keyframe, changed_pct}`. macOS 26 quirks live-verified (26.6.2): sample delivery REQUIRES an explicit dispatch queue registered via `addStreamOutput_type_sampleHandlerQueue_error_` (delegate-only init starts without error but never fires callbacks — 46 frames with queue vs 0 without, same session); frame metadata lives in the sample attachments array (`CMSampleBufferGetSampleAttachmentsArray`, `CMGetAttachment` with `SCStreamFrameInfo*` keys returns None on macOS 26); `SCFrameStatusComplete == 0` on macOS 26 (pyobjc metadata: Idle=1 Blank=2 Suspended=3 Started=4 Stopped=5); default pixel format is 420v planar so `setPixelFormat_(BGRA)` must be set explicitly; pyobjc exposes SCShareableContent getters only as completion-handler class methods; no CoreVideo pyobjc wheel — CVPixelBuffer read via ctypes (unbridged ref arrives as `PyObjCPointer`). Screen Recording TCC fail-closed with actionable System Settings guidance. Live evidence: 7s session with app switches — 33 frames emitted / 23 dropped, SCK dirty-rect ROIs as precise per-region boxes, first frame full-screen keyframe, static periods fully dropped. +16 tests (`importorskip` numpy — hermetic CI). New `osagent` optional extra (`numpy>=2.0`, `pyobjc-framework-ScreenCaptureKit>=12.0`). No Rust changes. 539 Rust + 406 Python green.
 
 ## [0.2.38] — 2026-12
 
