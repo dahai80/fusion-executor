@@ -1,7 +1,8 @@
-import numpy as np
 import pytest
 
-from fusion_executor.frame_stream import (
+np = pytest.importorskip("numpy")  # frame_stream is an osagent-extra module (numpy + SCK not on CI test deps)
+
+from fusion_executor.frame_stream import (  # noqa: E402 — must follow importorskip
     KEYFRAME_PCT,
     SC_FRAME_STATUS_COMPLETE,
     STALENESS_MS,
