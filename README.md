@@ -15,6 +15,9 @@ source_of_truth:
 ---
 # fusion-executor
 
+
+Part of the **Fusion** ecosystem: local-first AI infrastructure for Apple Silicon. Controlled Execution Sandbox + macOS OS-Level Control Hub — Rust + PyO3 Core via Maturin Explore the full stack on the [dahai80 GitHub profile](https://github.com/dahai80).
+<!-- readme-search-keywords -->
 > **Language / 语言**: **English** | [中文](README_CN.md)
 
 Controlled execution sandbox + macOS OS-level control hub. Runs shell commands safely (Security Guard + PTY Sandbox), drives native GUI (Computer Use via Accessibility API), and rolls back on failure (Git snapshots). Replaces the Claude SDK BashTool/FileEdit + Docker sandbox, but native — no Docker, macOS process isolation + Git snapshots, init <5ms.
