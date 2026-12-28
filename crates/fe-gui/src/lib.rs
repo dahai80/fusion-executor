@@ -432,6 +432,33 @@ impl Default for GuiConfig {
     }
 }
 
+impl GuiConfig {
+    /// Issue #102: extendable allowlist — the RUN-12 default safe set (DEFAULT_ALLOWED_BUNDLE_IDS)
+    /// plus caller-supplied extra bundle ids (deduped, order preserved). Keeps the non-empty
+    /// commercial-safe default while letting trusted callers admit specific additional bundles
+    /// (e.g. com.apple.systempreferences) without the all-or-nothing None (unrestricted) opt-in.
+    pub fn with_extra_bundle_ids(extra: &[String]) -> Self {
+        let mut ids: Vec<String> = DEFAULT_ALLOWED_BUNDLE_IDS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        for e in extra {
+            if !e.is_empty() && !ids.iter().any(|i| i == e) {
+                ids.push(e.clone());
+            }
+        }
+        info!(
+            total = ids.len(),
+            extras = extra.len(),
+            "GuiConfig built with default safe set + extra bundle ids (issue #102)"
+        );
+        GuiConfig {
+            allowed_bundle_ids: Some(ids),
+            allow_type_into_secure: false,
+        }
+    }
+}
+
 pub struct GuiController {
     config: GuiConfig,
 }
@@ -3043,6 +3070,46 @@ mod tests {
         assert!(
             !cfg.allow_type_into_secure,
             "default rejects type_text into password fields"
+        );
+    }
+
+    /// Issue #102: with_extra_bundle_ids — default safe set + extras, deduped, non-empty
+    /// (keeps the RUN-12 restricted default; never becomes unrestricted None).
+    #[test]
+    fn extra_bundle_ids_extend_default_set_deduped() {
+        let cfg = GuiConfig::with_extra_bundle_ids(&["com.apple.systempreferences".to_string()]);
+        let set = cfg.allowed_bundle_ids.expect("still Some (restricted)");
+        assert!(set.contains(&"com.apple.systempreferences".to_string()));
+        assert!(set.contains(&"com.apple.Terminal".to_string()));
+        assert!(set.contains(&"com.apple.TextEdit".to_string()));
+        assert!(set.contains(&"com.apple.finder".to_string()));
+        assert_eq!(
+            set.iter().filter(|i| *i == "com.apple.finder").count(),
+            1,
+            "duplicate extras deduped against the default set"
+        );
+
+        let cfg2 = GuiConfig::with_extra_bundle_ids(&[
+            "com.apple.systempreferences".to_string(),
+            "com.apple.systempreferences".to_string(),
+            String::new(),
+        ]);
+        let set2 = cfg2.allowed_bundle_ids.unwrap();
+        assert_eq!(
+            set2.iter()
+                .filter(|i| *i == "com.apple.systempreferences")
+                .count(),
+            1,
+            "duplicate extras within the input deduped"
+        );
+        assert!(set2.iter().all(|i| !i.is_empty()), "empty strings skipped");
+
+        let cfg3 = GuiController::new_with_config(GuiConfig::with_extra_bundle_ids(&[]));
+        assert!(cfg3.check_bundle_allowed("com.apple.Terminal").is_ok());
+        assert!(
+            cfg3.check_bundle_allowed("com.apple.systempreferences")
+                .is_err(),
+            "empty extras = default safe set, no extras admitted"
         );
     }
 
