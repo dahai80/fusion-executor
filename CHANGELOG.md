@@ -7,8 +7,8 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.39
-updated: 2026-12-26
+version: 0.2.40
+updated: 2026-12-28
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.40] — 2026-12
+
+### Fixed
+- HID click-at-point fallback for AX elements without `kAXPressAction` (issue #100, reported by fusion-osagent): `Click` on elements lacking a press action (Finder file/list rows, sidebar items, desktop icons, many table rows) previously failed with `click-target-no-press-action`. `click()` (fe-gui) now falls back to a HID click at the element's center (`AXPosition` + `AXSize/2`) via a new `hid_click_at` helper — MouseMoved + LeftMouseDown + LeftMouseUp posted at the HID tap, the same CGEvent pattern as `right_click`/`hover`. Elements without `AXPosition` still fail closed with an actionable error. Foreground-only by design: HID clicks hit whatever is under the point, so the background pid-target path (issue #87) keeps AXPress-only semantics; the C-13 focused-app guard runs before the fallback exactly as before. No capability flips (`GUI_CAPABILITY_SCHEMA_VERSION` stays 2); `click` remains `requires_focus=true`. Live-verified on macOS 26.6.2: Finder desktop icon (AXImage, actions `[AXOpen, AXShowMenu]`, no AXPress) clicked via `ax_position` — `ok=true`, Finder selection changed Output → 图片 (pre-fix: `ok=false`, `click-target-no-press-action`). +1 trusted-independent unit test (`hid_click_at` helper). 540 Rust + 417 Python green.
 
 ## [0.2.39] — 2026-12
 
