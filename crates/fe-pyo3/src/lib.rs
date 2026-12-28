@@ -725,7 +725,7 @@ struct PyExecutor {
 #[pymethods]
 impl PyExecutor {
     #[new]
-    #[pyo3(signature = (extra_whitelist=None, disable_bundle_allowlist=false, allow_inline_interpreter=false, trusted_bin_dirs=None, guard_sock=None, guard_tenant=None))]
+    #[pyo3(signature = (extra_whitelist=None, disable_bundle_allowlist=false, allow_inline_interpreter=false, trusted_bin_dirs=None, guard_sock=None, guard_tenant=None, extra_allowed_bundle_ids=None))]
     fn new(
         extra_whitelist: Option<Vec<String>>,
         disable_bundle_allowlist: bool,
@@ -733,6 +733,7 @@ impl PyExecutor {
         trusted_bin_dirs: Option<Vec<String>>,
         guard_sock: Option<String>,
         guard_tenant: Option<String>,
+        extra_allowed_bundle_ids: Option<Vec<String>>,
     ) -> Self {
         // extra_whitelist is baked into inner's ArcSwap via with_extra_whitelist; after A-4 serve()
         // shares inner, no separate storage needed. SIGHUP reload reads FUSION_EXECUTOR_EXTRA_WHITELIST from env (m-OPS-02).
@@ -777,6 +778,18 @@ impl PyExecutor {
                 allowed_bundle_ids: None,
                 allow_type_into_secure: false,
             });
+        } else if let Some(extra_bundles) =
+            extra_allowed_bundle_ids.as_ref().filter(|v| !v.is_empty())
+        {
+            // Issue #102: extendable allowlist — append caller bundles to the default safe set
+            // (GuiConfig::with_extra_bundle_ids dedupes) instead of the all-or-nothing disable.
+            tracing::info!(
+                count = extra_bundles.len(),
+                "PyExecutor constructed with extra GUI bundle allowlist entries (issue #102)"
+            );
+            inner = inner.with_gui_config(fe_core::gui::GuiConfig::with_extra_bundle_ids(
+                extra_bundles,
+            ));
         }
         // ARCH-4: the in-process path (execute_sync/run) bypasses the fe-ipc BroadcastHub; when the recorder is
         // not installed, record_exec_outcome's metrics::counter! is a no-op. Install it here (idempotent OnceLock)

@@ -777,3 +777,16 @@ def test_gui_action_target_pid_rejects_dead_pid_when_trusted():
         pytest.skip("AX not trusted on this host")
     assert r.ok is False
     assert "background-target" in (r.error or ""), r.error
+
+
+def test_extra_allowed_bundle_ids_constructor_accepted():
+    # Issue #102: extra_allowed_bundle_ids plumbs through PyExecutor → GuiConfig::with_extra_bundle_ids
+    # (default safe set + extras, deduped). Constructor-level assertions only — the Rust unit test
+    # covers set membership; here we assert the param is accepted and leaves the executor usable.
+    ex = FusionSandboxExecutor(extra_allowed_bundle_ids=["com.apple.systempreferences"])
+    caps = ex.capabilities()
+    assert caps.schema_version == 2
+    ex2 = FusionSandboxExecutor(extra_allowed_bundle_ids=[])
+    assert ex2.capabilities().schema_version == 2
+    ex3 = FusionSandboxExecutor(disable_bundle_allowlist=True, extra_allowed_bundle_ids=["com.apple.systempreferences"])
+    assert ex3.capabilities().schema_version == 2

@@ -90,6 +90,7 @@ class FusionSandboxExecutor:
         trusted_bin_dirs: list[str] | None = None,
         guard_sock: str | None = None,
         guard_tenant: str | None = None,
+        extra_allowed_bundle_ids: list[str] | None = None,
     ) -> None:
         try:
             from ._native import NativeExecutor
@@ -99,6 +100,8 @@ class FusionSandboxExecutor:
             ) from e
         # RUN-12: disable_bundle_allowlist=True disables the GUI foreground-app allowlist (unrestricted opt-in, audit-logged only);
         #         the default False uses the secure default set (Terminal/TextEdit/finder). Pass True when driving arbitrary apps on test machines.
+        # Issue #102: extra_allowed_bundle_ids appends specific bundles (e.g. com.apple.systempreferences) to the default
+        #         safe set instead of the all-or-nothing disable; ignored when disable_bundle_allowlist=True (unrestricted wins).
         # D3-1 (audit 0827 product): allow_inline_interpreter=True enables inline interpreters (python -c / node -e
         #   / ruby -e / perl -e); default False (enterprise hardening rejects inline code, preventing agent-driven arbitrary payloads from bypassing allowlist semantics).
         #   Test machines / local interactive scenarios that rely on python3 -c must pass True explicitly to opt in.
@@ -110,6 +113,12 @@ class FusionSandboxExecutor:
         #   guard_tenant / FUSION_EXECUTOR_TENANT must match the tenant bound to this host identity in the guard config, otherwise auth fails.
         guard_sock = guard_sock if guard_sock is not None else os.environ.get("FUSION_GUARD_SOCK")
         guard_tenant = guard_tenant if guard_tenant is not None else os.environ.get("FUSION_EXECUTOR_TENANT")
+        logger.info(
+            "FusionSandboxExecutor init (extra_whitelist=%s disable_bundle_allowlist=%s extra_allowed_bundle_ids=%s)",
+            extra_whitelist,
+            disable_bundle_allowlist,
+            extra_allowed_bundle_ids,
+        )
         self._native = NativeExecutor(
             extra_whitelist,
             disable_bundle_allowlist,
@@ -117,6 +126,7 @@ class FusionSandboxExecutor:
             trusted_bin_dirs,
             guard_sock,
             guard_tenant,
+            extra_allowed_bundle_ids,
         )
         self._sock_path = sock_path
 
