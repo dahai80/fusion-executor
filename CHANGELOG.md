@@ -7,8 +7,8 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.40
-updated: 2026-12-28
+version: 0.2.41
+updated: 2026-12-29
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.41] — 2026-12
+
+### Added
+- Extendable GUI bundle allowlist (issue #102, requested by fusion-osagent): `FusionSandboxExecutor(extra_allowed_bundle_ids=["com.apple.systempreferences"])` appends caller-specified bundles to the RUN-12 default safe set (Terminal/TextEdit/finder) instead of the all-or-nothing `disable_bundle_allowlist=True` — downstream agents can admit one more first-party app while keeping the restricted default. Plumbing: `GuiConfig::with_extra_bundle_ids` (fe-gui — default set + extras, deduped, order preserved, empty strings skipped, never becomes unrestricted `None`) → `PyExecutor::new` `extra_allowed_bundle_ids` param (ignored when `disable_bundle_allowlist=True` — unrestricted wins) → Python kwarg + audit log line. Live-verified on macOS 26.6.2 (System Settings frontmost): `hover` with default config rejected (`bundle-not-allowed: com.apple.systempreferences`); with extras → `ok=true`. +1 Rust +1 Python test. 541 Rust + 418 Python green.
 
 ## [0.2.40] — 2026-12
 
