@@ -763,7 +763,60 @@ impl GuiController {
             .or_else(|_| app.main_window())
             .map_err(|e| anyhow!("failed to get focused window: {e}"))?;
         let target = Self::find_click_target(&win, ax_label, ax_position)?;
-        Self::ax_press_result(&target)
+        let press = Self::ax_press_result(&target)?;
+        if press.ok {
+            return Ok(press);
+        }
+        // Issue #100: the resolved AX element exposes no kAXPressAction (Finder file/list
+        // rows, sidebar items, table rows in many apps). Fall back to a HID click at the
+        // element's position — same actuation a human performs. Foreground-only: HID clicks
+        // hit whatever is under the point, so the background pid-target path (issue #87)
+        // keeps AXPress-only semantics. The C-13 focused-app guard already ran above.
+        let pos = Self::read_position(&target).ok_or_else(|| {
+            anyhow!(
+                "click-target-no-press-action and target has no AXPosition — HID fallback impossible"
+            )
+        })?;
+        let size = Self::read_size(&target).unwrap_or((0.0, 0.0));
+        let point = (pos.0 + size.0 / 2.0, pos.1 + size.1 / 2.0);
+        info!(point = ?point, "AXPress unavailable — falling back to HID click at element position (issue #100)");
+        Self::hid_click_at(point)
+    }
+
+    /// Issue #100: HID click at a global logical point — MouseMoved + LeftMouseDown +
+    /// LeftMouseUp posted at the HID tap (same CGEvent pattern as right_click/hover).
+    fn hid_click_at(point: (f64, f64)) -> Result<GuiResult> {
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .map_err(|_| anyhow!("CGEventSource creation failed (hid_click_at)"))?;
+        let moved = CGEvent::new_mouse_event(
+            source.clone(),
+            CGEventType::MouseMoved,
+            CGPoint::new(point.0, point.1),
+            CGMouseButton::Left,
+        )
+        .map_err(|_| anyhow!("CGEvent MouseMoved creation failed (hid_click_at)"))?;
+        moved.post(CGEventTapLocation::HID);
+        let down = CGEvent::new_mouse_event(
+            source.clone(),
+            CGEventType::LeftMouseDown,
+            CGPoint::new(point.0, point.1),
+            CGMouseButton::Left,
+        )
+        .map_err(|_| anyhow!("CGEvent LeftMouseDown creation failed (hid_click_at)"))?;
+        down.post(CGEventTapLocation::HID);
+        let up = CGEvent::new_mouse_event(
+            source,
+            CGEventType::LeftMouseUp,
+            CGPoint::new(point.0, point.1),
+            CGMouseButton::Left,
+        )
+        .map_err(|_| anyhow!("CGEvent LeftMouseUp creation failed (hid_click_at)"))?;
+        up.post(CGEventTapLocation::HID);
+        debug!(point = ?point, "hid_click_at done (moved/down/up posted)");
+        Ok(GuiResult {
+            ok: true,
+            ..Default::default()
+        })
     }
 
     /// Shared AXPress tail for click paths (foreground + background, issue #87): perform
@@ -2893,6 +2946,20 @@ mod tests {
         let r = ctrl.execute(GuiAction::Wait { seconds: 0.0 }).unwrap();
         assert!(r.ok, "Wait 0s should be ok=true (trusted-independent)");
         assert!(r.error.is_none(), "Wait has no error: {:?}", r.error);
+    }
+
+    /// Issue #100: hid_click_at helper — CGEvent creation + post at a point always yields
+    /// ok=true (trusted-independent: without TCC the posted events are no-ops, no error).
+    /// The point (0.5, 0.5) is dead menu-bar corner space — no clickable target, harmless.
+    #[test]
+    fn hid_click_at_returns_ok_trusted_independent() {
+        let r = GuiController::hid_click_at((0.5, 0.5)).unwrap();
+        assert!(r.ok, "hid_click_at should report ok=true: {:?}", r.error);
+        assert!(
+            r.error.is_none(),
+            "hid_click_at has no error: {:?}",
+            r.error
+        );
     }
 
     /// Wait clamping — negatives clamped to 0 (no sleep), no panic. The positive-clamped-to-60 path
