@@ -1240,7 +1240,7 @@ impl GuiController {
             if let Some(p) = pid {
                 e.post_to_pid(p as _);
             } else {
-                Self::stamp_synthetic(&e);
+                Self::stamp_synthetic(e);
                 e.post(CGEventTapLocation::HID);
             }
         };
