@@ -790,3 +790,10 @@ def test_extra_allowed_bundle_ids_constructor_accepted():
     assert ex2.capabilities().schema_version == 2
     ex3 = FusionSandboxExecutor(disable_bundle_allowlist=True, extra_allowed_bundle_ids=["com.apple.systempreferences"])
     assert ex3.capabilities().schema_version == 2
+
+
+def test_synthetic_event_tag_exported():
+    # Issue #104: the FUSION01 magic is exported for downstream taps and matches the Rust SSOT.
+    import fusion_executor
+
+    assert fusion_executor.SYNTHETIC_EVENT_TAG == 0x465553494F4E3031
