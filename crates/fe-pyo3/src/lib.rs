@@ -1646,6 +1646,11 @@ fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyShellInfo>()?;
     m.add_class::<PyExecutor>()?;
     m.add_function(wrap_pyfunction!(version_info, m)?)?;
+    // Issue #104: expose the synthetic-event magic so downstream PyObjC taps compare it verbatim.
+    m.add(
+        "SYNTHETIC_EVENT_TAG",
+        fe_core::gui::FUSION_SYNTHETIC_EVENT_TAG,
+    )?;
     Ok(())
 }
 

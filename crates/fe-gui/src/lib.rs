@@ -277,6 +277,14 @@ impl GuiAction {
 /// requires_focus=false (verified pid-target background mode); all others unchanged from v1.
 pub const GUI_CAPABILITY_SCHEMA_VERSION: u32 = 2;
 
+/// Issue #104: every executor-injected CGEvent (mouse + keyboard, all posting paths) is stamped
+/// with this 64-bit magic in `CGEventField::eventSourceUserData` so downstream listener taps
+/// (Swift or PyObjC) can tell synthetic events apart from real physical input (voice-control
+/// preemption plane must not self-preempt on the agent's own events). ASCII "FUSION01".
+/// Backward compatible: taps that never read the field are unaffected; the field is invisible
+/// to the target app. Exported to Python as `fusion_executor.SYNTHETIC_EVENT_TAG` (fe-pyo3).
+pub const FUSION_SYNTHETIC_EVENT_TAG: i64 = 0x4655_5349_4F4E_3031;
+
 pub fn gui_capability_matrix() -> Vec<(&'static str, ActionCapability)> {
     let all: [GuiAction; 20] = [
         GuiAction::FocusApp {
@@ -810,6 +818,15 @@ impl GuiController {
         Self::hid_click_at(point)
     }
 
+    /// Issue #104: stamp an event with the synthetic-input magic in eventSourceUserData before
+    /// posting. Idempotent; applied to every CGEvent posting path (mouse + keyboard).
+    fn stamp_synthetic(event: &CGEvent) {
+        event.set_integer_value_field(
+            core_graphics::event::EventField::EVENT_SOURCE_USER_DATA,
+            FUSION_SYNTHETIC_EVENT_TAG,
+        );
+    }
+
     /// Issue #100: HID click at a global logical point — MouseMoved + LeftMouseDown +
     /// LeftMouseUp posted at the HID tap (same CGEvent pattern as right_click/hover).
     fn hid_click_at(point: (f64, f64)) -> Result<GuiResult> {
@@ -822,6 +839,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent MouseMoved creation failed (hid_click_at)"))?;
+        Self::stamp_synthetic(&moved);
         moved.post(CGEventTapLocation::HID);
         let down = CGEvent::new_mouse_event(
             source.clone(),
@@ -830,6 +848,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent LeftMouseDown creation failed (hid_click_at)"))?;
+        Self::stamp_synthetic(&down);
         down.post(CGEventTapLocation::HID);
         let up = CGEvent::new_mouse_event(
             source,
@@ -838,6 +857,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent LeftMouseUp creation failed (hid_click_at)"))?;
+        Self::stamp_synthetic(&up);
         up.post(CGEventTapLocation::HID);
         debug!(point = ?point, "hid_click_at done (moved/down/up posted)");
         Ok(GuiResult {
@@ -1220,6 +1240,7 @@ impl GuiController {
             if let Some(p) = pid {
                 e.post_to_pid(p as _);
             } else {
+                Self::stamp_synthetic(e);
                 e.post(CGEventTapLocation::HID);
             }
         };
@@ -1311,6 +1332,7 @@ impl GuiController {
         // keydown
         let down = CGEvent::new_keyboard_event(source.clone(), code, true)
             .map_err(|_| anyhow!("CGEvent keydown creation failed (hold_key)"))?;
+        Self::stamp_synthetic(&down);
         down.post(CGEventTapLocation::HID);
         // Hold — blocking sleep (GUI synchronous, duration_ms magnitude; capped at 5s to prevent
         // misuse from hanging)
@@ -1325,6 +1347,7 @@ impl GuiController {
         // keyup
         let up = CGEvent::new_keyboard_event(source.clone(), code, false)
             .map_err(|_| anyhow!("CGEvent keyup creation failed (hold_key)"))?;
+        Self::stamp_synthetic(&up);
         up.post(CGEventTapLocation::HID);
         debug!(
             keycode = code,
@@ -1843,6 +1866,7 @@ impl GuiController {
             .map_err(|_| {
                 anyhow!("CGEvent MouseMoved creation failed (scroll cursor positioning)")
             })?;
+            Self::stamp_synthetic(&moved);
             moved.post(CGEventTapLocation::HID);
         }
         // new_scroll_event(source, units, wheel_count, wheel1=axis2 horizontal, wheel2=axis1 vertical, wheel3=0)
@@ -1853,6 +1877,7 @@ impl GuiController {
                 )
             },
         )?;
+        Self::stamp_synthetic(&ev);
         ev.post(CGEventTapLocation::HID);
         debug!(dx, dy, "Scroll done (ScrollWheel posted)");
         Ok(GuiResult {
@@ -1880,6 +1905,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent LeftMouseDown creation failed (drag)"))?;
+        Self::stamp_synthetic(&down);
         down.post(CGEventTapLocation::HID);
         // 2. LeftMouseDragged intermediate frames (from → to linear interpolation)
         for i in 1..steps {
@@ -1895,6 +1921,7 @@ impl GuiController {
             .map_err(|_| {
                 anyhow!("CGEvent LeftMouseDragged creation failed (drag intermediate frame {i})")
             })?;
+            Self::stamp_synthetic(&moved);
             moved.post(CGEventTapLocation::HID);
         }
         // 3. mouseUp at to (left button up)
@@ -1905,6 +1932,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent LeftMouseUp creation failed (drag)"))?;
+        Self::stamp_synthetic(&up);
         up.post(CGEventTapLocation::HID);
         debug!(steps, "Drag done (down→drag→up posted)");
         Ok(GuiResult {
@@ -1942,6 +1970,7 @@ impl GuiController {
                 anyhow!("CGEvent LeftMouseDown creation failed (double_click {click_no})")
             })?;
             down.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_no);
+            Self::stamp_synthetic(&down);
             down.post(CGEventTapLocation::HID);
             let up = CGEvent::new_mouse_event(
                 source.clone(),
@@ -1953,6 +1982,7 @@ impl GuiController {
                 anyhow!("CGEvent LeftMouseUp creation failed (double_click {click_no})")
             })?;
             up.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_no);
+            Self::stamp_synthetic(&up);
             up.post(CGEventTapLocation::HID);
         }
         debug!(pos = ?pos, "DoubleClick done (2× down/up posted, click_state=2)");
@@ -1991,6 +2021,7 @@ impl GuiController {
                 anyhow!("CGEvent LeftMouseDown creation failed (triple_click {click_no})")
             })?;
             down.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_no);
+            Self::stamp_synthetic(&down);
             down.post(CGEventTapLocation::HID);
             let up = CGEvent::new_mouse_event(
                 source.clone(),
@@ -2002,6 +2033,7 @@ impl GuiController {
                 anyhow!("CGEvent LeftMouseUp creation failed (triple_click {click_no})")
             })?;
             up.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_no);
+            Self::stamp_synthetic(&up);
             up.post(CGEventTapLocation::HID);
         }
         debug!(pos = ?pos, "TripleClick done (3× down/up posted, click_state=3)");
@@ -2032,6 +2064,7 @@ impl GuiController {
             CGMouseButton::Right,
         )
         .map_err(|_| anyhow!("CGEvent RightMouseDown creation failed (right_click)"))?;
+        Self::stamp_synthetic(&down);
         down.post(CGEventTapLocation::HID);
         let up = CGEvent::new_mouse_event(
             source,
@@ -2040,6 +2073,7 @@ impl GuiController {
             CGMouseButton::Right,
         )
         .map_err(|_| anyhow!("CGEvent RightMouseUp creation failed (right_click)"))?;
+        Self::stamp_synthetic(&up);
         up.post(CGEventTapLocation::HID);
         debug!(pos = ?pos, "RightClick done (right down/up posted)");
         Ok(GuiResult {
@@ -2063,6 +2097,7 @@ impl GuiController {
             CGMouseButton::Left,
         )
         .map_err(|_| anyhow!("CGEvent MouseMoved creation failed (hover)"))?;
+        Self::stamp_synthetic(&moved);
         moved.post(CGEventTapLocation::HID);
         debug!(pos = ?ax_position, "Hover done (MouseMoved posted)");
         Ok(GuiResult {
@@ -2118,6 +2153,7 @@ impl GuiController {
                 .map_err(|_| {
                     anyhow!("CGEvent MouseMoved creation failed (move_path intermediate frame)")
                 })?;
+                Self::stamp_synthetic(&moved);
                 moved.post(CGEventTapLocation::HID);
             }
             if per_seg_us > 0 {
@@ -3070,6 +3106,36 @@ mod tests {
         assert!(
             !cfg.allow_type_into_secure,
             "default rejects type_text into password fields"
+        );
+    }
+
+    /// Issue #104: stamp_synthetic writes the FUSION01 magic into eventSourceUserData and it
+    /// reads back verbatim (trusted-independent — CGEvent creation needs no TCC, nothing posted).
+    #[test]
+    fn stamp_synthetic_sets_event_source_user_data() {
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
+            .expect("CGEventSource creation");
+        let ev = CGEvent::new_mouse_event(
+            source,
+            CGEventType::MouseMoved,
+            CGPoint::new(1.0, 1.0),
+            CGMouseButton::Left,
+        )
+        .expect("CGEvent creation");
+        assert_ne!(
+            ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA),
+            FUSION_SYNTHETIC_EVENT_TAG,
+            "fresh event must not carry the tag before stamping"
+        );
+        GuiController::stamp_synthetic(&ev);
+        assert_eq!(
+            ev.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA),
+            FUSION_SYNTHETIC_EVENT_TAG,
+            "stamped event must carry the FUSION01 magic verbatim"
+        );
+        assert_eq!(
+            FUSION_SYNTHETIC_EVENT_TAG, 0x465553494F4E3031,
+            "tag bytes must stay ASCII FUSION01 (downstream taps compare verbatim)"
         );
     }
 
