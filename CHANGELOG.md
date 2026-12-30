@@ -7,8 +7,8 @@ doc_type: changelog
 title: {zh: "fusion-executor 变更日志", en: "fusion-executor Changelog"}
 audience: engineer
 status: draft
-version: 0.2.41
-updated: 2026-12-29
+version: 0.2.42
+updated: 2026-12-30
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,11 @@ source_of_truth:
 All notable changes to fusion-executor are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/), semver versioning.
 
 ## [Unreleased]
+
+## [0.2.42] — 2026-12
+
+### Added
+- Synthetic-event marker (issue #104, consumer: fusion-osagent voice-control preemption plane): every executor-injected CGEvent is stamped with `FUSION_SYNTHETIC_EVENT_TAG` (`0x465553494F4E3031`, ASCII "FUSION01") in `CGEventField::EVENT_SOURCE_USER_DATA` before posting, so downstream listener taps (Swift/PyObjC `CGEventTap`) can distinguish synthetic from physical input — a voice-control abort watcher must not self-preempt on the executor's own injections. All 19 HID post sites in fe-gui covered (click family incl. the #100 `hid_click_at` fallback, type_text, key_press, hold_key, scroll, drag, hover, move_path — both the foreground HID path and the #87 `post_to_pid` background path). Field is invisible to the target app (only `eventSourceUserData` consumers see it) and backward compatible: physical events carry `ud=0x0`, absence observable. Plumbing: fe-gui `GuiController::stamp_synthetic` helper → fe-pyo3 `SYNTHETIC_EVENT_TAG` export → `fusion_executor.SYNTHETIC_EVENT_TAG` module export (native value, fallback literal for non-native import). Live-verified macOS 26.6.2 with a ctypes CGEventTap (HID location): executor `hover` tagged `ud=0x465553494f4e3031` `src_pid=executor_pid`, keyDown+keyUp both tagged; 209 untagged physical events carried `ud=0x0`. +1 Rust +1 Python test. 542 Rust + 418 Python green.
 
 ## [0.2.41] — 2026-12
 
